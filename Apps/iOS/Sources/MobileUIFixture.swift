@@ -229,12 +229,18 @@
         ProcessInfo.processInfo.arguments.contains("--qa-comments-pagination")
       {
         let pagination = query.first { $0.name == "pagination_str" }?.value
-        if pagination?.contains("next-comments") == true {
-          data = ["cursor": ["is_end": true, "all_count": 12],
-                  "replies": (1...12).map { ["rpid": $0, "content": ["message": "第二页的测试评论 \($0)"]] }]
+        let cursor = "next+comments=="
+        if pagination?.contains(cursor) == true {
+          if request.url?.absoluteString.contains("%2B") == true {
+            data = ["cursor": ["is_end": true, "all_count": 12],
+                    "replies": (1...12).map { ["rpid": $0, "content": ["message": "第二页的测试评论 \($0)"]] }]
+          } else {
+            code = -403
+            message = "访问权限不足"
+          }
         } else {
           data = ["cursor": ["is_end": false, "all_count": 12,
-                             "pagination_reply": ["next_offset": "next-comments"]], "replies": []]
+                             "pagination_reply": ["next_offset": cursor]], "replies": []]
         }
       } else if path.hasPrefix("/x/v2/reply") {
         data = [

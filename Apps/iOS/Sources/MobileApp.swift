@@ -105,7 +105,8 @@ struct WebTarget: Identifiable {
   private var audioTask: Task<Void, Never>?
   private var audioNotifications: [NSObjectProtocol] = []
   var nowPlaying: MobileNowPlaying?
-  private var resumeAfterInterruption = false
+  private var interruptedPlaybackGeneration: UUID?
+  private var resumeRequest: UUID?
   var lastAudioEvent = "none"
   init() {
     UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -156,11 +157,12 @@ struct WebTarget: Identifiable {
           self.lastAudioEvent = "interruption-\(type ?? 99)-options-\(options)"
           self.playback.endTemporarySpeed()
           if type == AVAudioSession.InterruptionType.began.rawValue {
-            self.resumeAfterInterruption = self.playback.pendingResume?.playing ?? (self.playback.player.rate != 0)
-            self.playback.pausePlayback()
+            let wantsPlayback = self.playback.wantsPlayback || self.resumeRequest != nil
+            self.pausePlayback()
+            if wantsPlayback { self.interruptedPlaybackGeneration = self.playback.generation }
           } else {
-            let resume = self.resumeAfterInterruption
-            self.resumeAfterInterruption = false
+            let resume = self.interruptedPlaybackGeneration == self.playback.generation
+            self.interruptedPlaybackGeneration = nil
             if resume && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
               && (UIApplication.shared.applicationState != .background || self.backgroundPlaybackEnabled) {
               self.resumePlayback()
@@ -176,8 +178,7 @@ struct WebTarget: Identifiable {
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
           Task { @MainActor in
             self?.lastAudioEvent = "route-old-device-unavailable"
-            self?.resumeAfterInterruption = false
-            self?.playback.pausePlayback()
+            self?.pausePlayback()
           }
         }
       })
@@ -386,19 +387,39 @@ struct WebTarget: Identifiable {
       }
     }
   }
+  func togglePlayback() {
+    if playback.wantsPlayback || resumeRequest != nil { pausePlayback() }
+    else { resumePlayback() }
+  }
+  func pausePlayback() {
+    if resumeRequest != nil { audioTask?.cancel() }
+    resumeRequest = nil
+    interruptedPlaybackGeneration = nil
+    playback.pausePlayback()
+    nowPlaying?.update()
+  }
   func resumePlayback() {
+    guard isPlaybackOpen, !playback.wantsPlayback, resumeRequest == nil,
+      UIApplication.shared.applicationState != .background || backgroundPlaybackEnabled else { return }
+    let request = UUID()
+    let generation = playback.generation
+    resumeRequest = request
     audioTask?.cancel()
     audioTask = Task { [weak self] in
+      defer { if self?.resumeRequest == request { self?.resumeRequest = nil } }
       do {
         try await MobileAudioSession.shared.activate()
         try Task.checkCancellation()
-        guard let self, self.isPlaybackOpen else { return }
-        self.playback.continuePlayback()
+        guard let self, self.isPlaybackOpen, self.resumeRequest == request,
+          self.playback.generation == generation else { return }
+        self.playback.continuePlayback(api: self.api)
         self.nowPlaying?.update()
       } catch { if !Task.isCancelled { self?.message = "音频会话：" + error.localizedDescription } }
     }
   }
   private func activateAudio() {
+    resumeRequest = nil
+    interruptedPlaybackGeneration = nil
     audioTask?.cancel()
     audioTask = Task { [weak self] in
       do {
@@ -490,7 +511,8 @@ struct WebTarget: Identifiable {
     mobilePiP.controller?.stopPictureInPicture()
     audioTask?.cancel()
     isPlaybackOpen = false
-    resumeAfterInterruption = false
+    resumeRequest = nil
+    interruptedPlaybackGeneration = nil
     nowPlaying?.update()
     playerNavigation.reset()
     playback.stop()

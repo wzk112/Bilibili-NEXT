@@ -55,9 +55,9 @@ struct GuidePage: Identifiable {
 }
 
 enum GuideContent {
-  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.13"
+  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.14"
   // Increment only when guide content changes, not on every build.
-  static let revision = "2026-11-29-release-1.1.13"
+  static let revision = "2026-11-30-release-1.1.14"
   static let tutorial: [GuidePage] = [
     .init(id: "account", title: "登录与账号", location: "左下角个人中心 → 账户信息", symbol: "person.crop.circle", paragraphs: [
       "点击“登录”，用哔哩哔哩 App 扫描二维码，并在手机上确认。同一次扫码会完成浏览与互动所需的登录，凭证保存在本机钥匙串。",
@@ -113,6 +113,10 @@ enum GuideContent {
       "使用指南和更新说明会在首次安装或对应版本首次打开时展示一次。之后可从“帮助”菜单或“设置 → 关于”重新打开。"], settingsTab: 0)
   ]
   static let currentUpdates: [GuidePage] = [
+    .init(id: "update-1114-playback-and-comments", title: "评论分页与播放恢复", location: "macOS 1.1.14 / iOS 0.1.11", symbol: "play.rectangle", paragraphs: [
+      "修复评论下一页请求的游标编码。签名密钥更新后可以自动重试本次读取。",
+      "iPhone 和 iPad 从后台返回时保留暂停状态，继续播放时恢复音频会话。",
+      "iPad 横屏播放竖版视频时，画面居中，进度条和按钮使用左侧播放器的宽度。"]),
     .init(id: "update-1113-comments", title: "评论加载与移动播放", location: "macOS 1.1.13 / iOS 0.1.10", symbol: "text.bubble", paragraphs: [
       "评论首屏没有内容时，只要服务端还有下一页，就可以继续加载。",
       "iPhone 和 iPad 使用更小的进度滑块。横拖画面会同时更新进度条，播放页可一键回到顶部。",

@@ -108,6 +108,7 @@ struct MobilePlayerWindowReader: UIViewControllerRepresentable {
 struct MobileVideoPlayer: View {
   @Environment(\.columnNavigation) private var columns
   @Bindable var store: Store
+  var inlineVideoWidth: CGFloat? = nil
   @State private var fullscreen = false
   @State private var enteringFullscreen = false
   @State private var automaticFullscreen = false
@@ -123,7 +124,7 @@ struct MobileVideoPlayer: View {
     ZStack {
       if fullscreen { Color.black }
       else {
-        MobileVideoSurface(store: store, fullscreen: false) {
+        MobileVideoSurface(store: store, fullscreen: false, fittedWidth: inlineVideoWidth) {
           guard !enteringFullscreen else { return }
           automaticFullscreen = false
           if UIDevice.current.userInterfaceIdiom == .phone && !columns && !expandedPhoneWindow {
@@ -217,6 +218,7 @@ struct MobileVideoPlayer: View {
 struct MobileVideoSurface: View {
   @Bindable var store: Store
   let fullscreen: Bool
+  var fittedWidth: CGFloat? = nil
   var toggleFullscreen: () -> Void
   private var pip: MobilePiPSession { store.mobilePiP }
   @State private var visible = true
@@ -229,9 +231,10 @@ struct MobileVideoSurface: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var seeking: Bool { sliderPosition != nil || gesturePosition != nil }
   private var idleKey: String {
-    "\(interaction):\(visible):\(store.playback.isPlaying):\(store.playback.loading):\(store.playback.buffering):\(seeking):\(settings):\(scenePhase):\(voiceOver)"
+    "\(interaction):\(visible):\(store.playback.isPlaying):\(store.playback.loading):\(store.playback.buffering):\(store.playback.isBoosting):\(seeking):\(settings):\(scenePhase):\(voiceOver)"
   }
   private func wakeControls() { visible = true; interaction = UUID() }
+  private func toggleControls() { visible.toggle(); interaction = UUID() }
   private var duration: Double {
     store.playback.durationSeconds.isFinite ? max(0, store.playback.durationSeconds) : 0
   }
@@ -244,7 +247,8 @@ struct MobileVideoSurface: View {
     ZStack {
       MobileNativePlayer(store: store, pip: pip, fullscreen: fullscreen, onSwipeDown: {
         if fullscreen { toggleFullscreen() } else { store.returnFromPlayer() }
-      }, onSingleTap: { visible.toggle(); interaction = UUID() }, onSeekPreview: { gesturePosition = $0 })
+      }, onSingleTap: toggleControls, onSeekPreview: { gesturePosition = $0 })
+        .frame(width: fittedWidth)
         .ignoresSafeArea(edges: fullscreen ? .all : [])
 
       Group {
@@ -300,7 +304,7 @@ struct MobileVideoSurface: View {
             }.padding(.horizontal, 16).padding(.bottom, 4)
           }
           HStack(spacing: 12) {
-            Button { store.playback.togglePlayback() } label: {
+            Button { store.togglePlayback() } label: {
               Image(systemName: store.playback.isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44).contentShape(.rect)
             }.accessibilityLabel("播放或暂停")
               .accessibilityValue(store.playback.isPlaying ? "正在播放" : "已暂停")
@@ -336,7 +340,13 @@ struct MobileVideoSurface: View {
         }.padding(12).foregroundStyle(.white).background(.black.opacity(0.8), in: .rect(cornerRadius: 8))
           .padding(.horizontal, 24).padding(.vertical, 50)
       }
-    }.background(.black)
+    }.background {
+      if fittedWidth != nil {
+        Color.black.onTapGesture(perform: toggleControls).accessibilityHidden(true)
+      } else {
+        Color.black
+      }
+    }
       .onChange(of: scenePhase) {
         if scenePhase != .active {
           sliderPosition = nil
@@ -354,7 +364,7 @@ struct MobileVideoSurface: View {
       }
       .onChange(of: store.playerControlsRevision) { wakeControls() }
       .task(id: idleKey) {
-        guard visible, store.playback.isPlaying, !store.playback.loading, !store.playback.buffering,
+        guard visible, store.playback.isPlaying, !store.playback.loading, !store.playback.buffering, !store.playback.isBoosting,
           !seeking, !settings, scenePhase == .active, !voiceOver else { return }
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
         visible = false

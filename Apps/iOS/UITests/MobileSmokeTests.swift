@@ -57,6 +57,7 @@ import UIKit
   }
 
   func testCommentsLoadMoreFromEmptyPageAndReturnToTop() throws {
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["--qa-ui", "--qa-navigation", "--qa-comments-pagination"]
     app.launch()
@@ -71,9 +72,10 @@ import UIKit
     for _ in 0..<5 where !loadMore.isHittable { scroll.swipeUp() }
     XCTAssertTrue(loadMore.isHittable)
     loadMore.tap()
-    let reply = app.staticTexts["第二页的测试评论 1"]
-    for _ in 0..<4 where !reply.isHittable { scroll.swipeUp() }
-    XCTAssertTrue(reply.isHittable)
+    XCTAssertTrue(loadMore.waitForNonExistence(timeout: 5))
+    let replies = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第二页的测试评论 "))
+    for _ in 0..<4 where !replies.allElementsBoundByIndex.contains(where: \.isHittable) { scroll.swipeUp() }
+    XCTAssertTrue(replies.allElementsBoundByIndex.contains(where: \.isHittable), app.debugDescription)
     scroll.swipeUp()
     scroll.swipeUp()
     XCTAssertFalse(loadMore.exists)
@@ -960,6 +962,48 @@ import UIKit
     attach("ipad-desktop-search", app: app)
   }
 
+  func testIPadLandscapePortraitVideoKeepsPlaybackControlsUsable() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout") }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-fixture", "portrait-player.mp4"]
+    app.launch()
+    maximizeIPadWindow()
+    let details = app.buttons["播放详情"]
+    XCTAssertTrue(details.waitForExistence(timeout: 15))
+    details.tap()
+    XCTAssertTrue(waitForValue("rendered-frame-status", "是", app: app))
+    app.buttons["完成"].tap()
+
+    let surface = app.descendants(matching: .any)["player-viewport"].firstMatch
+    let picture = app.otherElements["video-player"].firstMatch
+    XCTAssertTrue(picture.waitForExistence(timeout: 5))
+    XCTAssertEqual(picture.frame.width / picture.frame.height, 9.0 / 16, accuracy: 0.02)
+    let info = app.scrollViews["player-information"]
+    XCTAssertGreaterThanOrEqual(info.frame.minX, surface.frame.maxX)
+
+    let pause = app.buttons["player-play-pause"]
+    if !pause.isHittable { picture.tap() }
+    if pause.value as? String == "正在播放" { pause.tap() }
+    attach("ipad-landscape-portrait-video", app: app)
+    let slider = app.sliders["player-progress"]
+    XCTAssertTrue(slider.isHittable)
+    XCTAssertGreaterThanOrEqual(slider.frame.width, 125)
+    XCTAssertTrue(surface.frame.contains(pause.frame))
+    let fullscreen = app.buttons["player-fullscreen-toggle"]
+    XCTAssertTrue(surface.frame.contains(fullscreen.frame))
+    slider.adjust(toNormalizedSliderPosition: 0.5)
+    XCTAssertEqual(pause.value as? String, "已暂停")
+
+    fullscreen.tap()
+    let back = app.buttons["player-fullscreen-back"]
+    XCTAssertTrue(back.waitForExistence(timeout: 8))
+    back.tap()
+    XCTAssertTrue(fullscreen.waitForExistence(timeout: 8))
+    XCTAssertGreaterThanOrEqual(slider.frame.width, 125)
+  }
+
   func testIPadAccessibilityPlayerUsesStackedLayout() throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout") }
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -1123,6 +1167,44 @@ import UIKit
     XCTAssertEqual(pause.value as? String, "已暂停")
     XCTAssertFalse(app.staticTexts["gesture-seek-preview"].exists)
     attach("video-horizontal-seek-paused", app: app)
+  }
+
+  func testPausedVideoReturnsFromBackgroundAndResumesAtSamePosition() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone playback") }
+    XCUIDevice.shared.orientation = .portrait
+    let fixture = ProcessInfo.processInfo.environment["BILI_IOS_FIXTURE"] ?? "gesture.mp4"
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-fixture", fixture, "-automaticPictureInPicture", "NO"]
+    app.launch()
+    let details = app.buttons["播放详情"]
+    XCTAssertTrue(details.waitForExistence(timeout: 15))
+    details.tap()
+    XCTAssertTrue(waitForValue("rendered-frame-status", "是", app: app))
+    app.buttons["完成"].tap()
+    let pause = app.buttons["player-play-pause"]
+    XCTAssertTrue(pause.isHittable)
+    if pause.value as? String == "正在播放" { pause.tap() }
+    XCTAssertEqual(pause.value as? String, "已暂停")
+
+    let progress = app.sliders["player-progress"]
+    progress.adjust(toNormalizedSliderPosition: 0.4)
+    func seconds() -> Int {
+      (progress.value as? String ?? "0").split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+    }
+    let savedPosition = seconds()
+    XCTAssertGreaterThan(savedPosition, 5)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+    app.activate()
+    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    XCTAssertEqual(pause.value as? String, "已暂停")
+    XCTAssertEqual(seconds(), savedPosition, accuracy: 1)
+
+    pause.tap()
+    let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "正在播放"), object: pause)
+    XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 5), .completed)
+    expectation(for: NSPredicate { _, _ in seconds() > savedPosition }, evaluatedWith: progress)
+    waitForExpectations(timeout: 5)
   }
 
   func testPhoneManualFullscreenAndSwipeReturnRestorePortrait() throws {

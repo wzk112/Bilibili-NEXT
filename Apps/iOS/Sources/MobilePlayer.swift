@@ -194,7 +194,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     private var adjustment: String?
     private var initialLevel: Float = 0
     @objc func singleTap() { onSingleTap?() }
-    @objc func doubleTap() { store.playback.togglePlayback() }
+    @objc func doubleTap() { store.togglePlayback() }
     private var panAxis: NSLayoutConstraint.Axis?
     private var seekStart = 0.0
     private var seekDuration = 0.0
@@ -369,7 +369,7 @@ struct MobileMiniPlayer: View {
         }
       }.buttonStyle(.plain).accessibilityIdentifier("mini-player-open")
       Button {
-        store.playback.togglePlayback()
+        store.togglePlayback()
       } label: {
         Image(systemName: store.playback.isPlaying ? "pause.fill" : "play.fill")
           .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -527,7 +527,7 @@ struct MobilePlayerContent: View {
         tabletPlayer(size: geometry.size, windowHeight: window.height)
       } else {
         VStack(spacing: 0) {
-          video.frame(height: min(geometry.size.width * 9 / 16, max(150, geometry.size.height * 0.48)))
+          video().frame(height: min(geometry.size.width * 9 / 16, max(150, geometry.size.height * 0.48)))
           informationScroll(includingHeader: true)
         }
       }
@@ -547,14 +547,18 @@ struct MobilePlayerContent: View {
     let panelWidth: CGFloat = wide ? size.width * 0.42 : 0
     let available = max(1, size.width - 32 - (wide ? panelWidth + gap : 0))
     let aspect = tabletVideoAspect
+    let portraitVideo = aspect < 1
     let maxHeight = max(120, size.height * (wide ? 0.64 : textSize.isAccessibilitySize ? 0.35 : 0.52))
     let videoWidth = min(available, maxHeight * aspect)
+    // Keep the picture at its native aspect ratio while giving the transport controls room.
+    let playerWidth = portraitVideo ? min(available, max(videoWidth, wide ? available : 360)) : videoWidth
     let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: gap))
       : AnyLayout(VStackLayout(spacing: gap))
     return layout {
       VStack(alignment: .leading, spacing: 12) {
         if !textSize.isAccessibilitySize, let detail = displayedDetail { metadata(detail) }
-        video.frame(width: videoWidth, height: videoWidth / aspect)
+        video(fittedWidth: portraitVideo ? videoWidth : nil)
+          .frame(width: playerWidth, height: videoWidth / aspect)
           .frame(maxWidth: .infinity)
         if wide, let detail = displayedDetail {
           ScrollView { playbackInformation(detail) }
@@ -590,9 +594,10 @@ struct MobilePlayerContent: View {
       } action: { _, scrolled in canScrollToTop = scrolled }
       .accessibilityIdentifier("player-information")
   }
-  private var video: some View {
+  private func video(fittedWidth: CGFloat? = nil) -> some View {
     Group {
-      if active { MobileVideoPlayer(store: store) } else { Color.black }
+      if active { MobileVideoPlayer(store: store, inlineVideoWidth: fittedWidth) }
+      else { Color.black }
     }.background(.black).clipShape(.rect(cornerRadius: UIDevice.current.userInterfaceIdiom == .pad ? AppMetrics.mediaRadius : 0))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("player-viewport")

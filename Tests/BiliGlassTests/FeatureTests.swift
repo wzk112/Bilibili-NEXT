@@ -346,14 +346,26 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
   @Test @MainActor func repeatedOpaqueCursorWithNewRepliesContinuesButDuplicatePageStops() async throws {
     let client = api()
     let comments = Comments()
+    let cursor = "opaque+same/=="
     for page in 1...3 {
       FixtureProtocol.handler = { @Sendable request in
-        if request.url?.path.hasSuffix("/nav") == true { return (200, "application/json", Data(#"{"code":0,"data":{"isLogin":false}}"#.utf8)) }
-        let params = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
-        let pagination = try JSONSerialization.jsonObject(with: Data(params.first { $0.name == "pagination_str" }!.value!.utf8)) as! [String: String]
-        #expect(pagination["offset"] == (page == 1 ? "" : "opaque-same"))
+        if request.url?.path == "/x/web-interface/nav" {
+          return (200, "application/json", Data(#"{"code":0,"data":{"isLogin":false,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c4.png","sub_url":"https://i0.hdslb.com/bfs/wbi/932caff0ff746eab6f01bf08b70ac45.png"}}}"#.utf8))
+        }
+        let url = try #require(request.url)
+        var query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let wireQuery = try #require(query.percentEncodedQuery)
+        // Form decoders treat a raw "+" in the query as a space.
+        query.percentEncodedQuery = wireQuery.replacingOccurrences(of: "+", with: "%20")
+        let params = try #require(query.queryItems)
+        #expect(params.contains { $0.name == "w_rid" })
+        let body = try #require(params.first { $0.name == "pagination_str" }?.value)
+        let pagination = try #require(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: String])
+        guard pagination["offset"] == (page == 1 ? "" : cursor) else {
+          return (200, "application/json", Data(#"{"code":-403,"message":"访问权限不足"}"#.utf8))
+        }
         let json: [String: Any] = ["code": 0, "data": ["cursor": ["is_end": false, "all_count": 100,
-          "pagination_reply": ["next_offset": "opaque-same"]], "replies": [["rpid": min(2, page)]]]]
+          "pagination_reply": ["next_offset": cursor]], "replies": [["rpid": min(2, page)]]]]
         return (200, "application/json", try JSONSerialization.data(withJSONObject: json))
       }
       comments.load(aid: 123, api: client, more: page > 1)
@@ -364,5 +376,31 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
       else { #expect(comments.error != nil); #expect(comments.page == 2) }
     }
     comments.stop()
+  }
+  @Test @MainActor func commentRejectionRetriesOnlyWhenSigningKeyChanges() async throws {
+    for rotates in [true, false] {
+      let calls = Mutex((navigation: 0, comments: 0))
+      FixtureProtocol.handler = { @Sendable request in
+        if request.url?.path == "/x/web-interface/nav" {
+          let call = calls.withLock { $0.navigation += 1; return $0.navigation }
+          let imageKey = rotates && call == 2 ? "7ce084941338484aae1ad9425b84077c4" : "7cd084941338484aae1ad9425b84077c4"
+          let response = #"{"code":0,"data":{"isLogin":false,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/\#(imageKey).png","sub_url":"https://i0.hdslb.com/bfs/wbi/932caff0ff746eab6f01bf08b70ac45.png"}}}"#
+          return (200, "application/json", Data(response.utf8))
+        }
+        let call = calls.withLock { $0.comments += 1; return $0.comments }
+        let response = call == 1 ? #"{"code":-403,"message":"访问权限不足"}"# : #"{"code":0,"data":{"accepted":true}}"#
+        return (200, "application/json", Data(response.utf8))
+      }
+      defer { FixtureProtocol.handler = nil }
+      let client = api()
+      do {
+        let response = try await client.request("/x/v2/reply/wbi/main", ["oid": "123"], signed: true)
+        #expect(rotates && (response["accepted"] as? Bool) == true)
+      } catch let error as BiliError {
+        #expect(!rotates && error.code == -403)
+      }
+      #expect(calls.withLock { $0.navigation } == 2)
+      #expect(calls.withLock { $0.comments } == (rotates ? 2 : 1))
+    }
   }
 }

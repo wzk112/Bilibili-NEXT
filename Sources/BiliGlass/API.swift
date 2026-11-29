@@ -264,18 +264,32 @@ final class Vault {
   func request(_ path: String, _ query: [String: String] = [:], signed: Bool = false) async throws
     -> [String: Any]
   {
+    try await request(path, query, signed: signed, refreshCommentSignature: signed && path == "/x/v2/reply/wbi/main")
+  }
+  private func request(_ path: String, _ query: [String: String], signed: Bool,
+    refreshCommentSignature: Bool) async throws -> [String: Any]
+  {
     try Task.checkCancellation()
     let authentication = authenticationGeneration
     var params = query
+    let signingKey: String?
     if signed {
       if wbiKey == nil { _ = try await nav() }
-      if let key = wbiKey { params = Self.sign(params, key: key) }
+      signingKey = wbiKey
+      if let signingKey { params = Self.sign(params, key: signingKey) }
+    } else {
+      signingKey = nil
     }
     let host =
       path.hasPrefix("/x/passport") ? "https://passport.bilibili.com" : (path.hasPrefix("/xlive/") || path.hasPrefix("/room/v1/Room/") || path.hasPrefix("/live_user/")) ? "https://api.live.bilibili.com" : "https://api.bilibili.com"
     var u = URLComponents(string: host + path)!
-    u.queryItems = params.sorted { $0.key < $1.key }.map {
-      URLQueryItem(name: $0.key, value: $0.value)
+    if signed {
+      // Keep the transmitted query consistent with the signature, including literal "+" in opaque cursors.
+      u.percentEncodedQuery = String(decoding: Self.formBody(params), as: UTF8.self)
+    } else {
+      u.queryItems = params.sorted { $0.key < $1.key }.map {
+        URLQueryItem(name: $0.key, value: $0.value)
+      }
     }
     var req = URLRequest(url: u.url!)
     req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -310,6 +324,15 @@ final class Vault {
       throw BiliError(text: "返回数据无效")
     }
     let code = root["code"] as? Int ?? -1
+    if code == -403, refreshCommentSignature, let signingKey {
+      // Retry the same read only if navigation returned a different signing key.
+      if wbiKey == signingKey { _ = try? await nav() }
+      try Task.checkCancellation()
+      guard authentication == authenticationGeneration else { throw CancellationError() }
+      if let wbiKey, signingKey != wbiKey {
+        return try await request(path, query, signed: true, refreshCommentSignature: false)
+      }
+    }
     guard code == 0 || (path == "/x/web-interface/nav" && code == -101) else {
       throw BiliError(
         text: code == -101 ? "请重新登录" : "\(root["message"] as? String ?? "请求失败")（\(code)）", code: code)
@@ -611,11 +634,7 @@ final class Vault {
   ) -> [String: String] {
     var p = query.mapValues { $0.filter { !"!'()*".contains($0) } }
     p["wts"] = "\(timestamp)"
-    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-    let joined = p.sorted { $0.key < $1.key }.map {
-      "\($0.key.addingPercentEncoding(withAllowedCharacters: allowed)!)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed)!)"
-    }.joined(separator: "&")
-    p["w_rid"] = Insecure.MD5.hash(data: Data((joined + key).utf8)).map {
+    p["w_rid"] = Insecure.MD5.hash(data: Self.formBody(p) + Data(key.utf8)).map {
       String(format: "%02x", $0)
     }.joined()
     return p

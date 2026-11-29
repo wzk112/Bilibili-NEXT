@@ -15,10 +15,8 @@ import SwiftUI
     player = store.playback.player
     let center = MPRemoteCommandCenter.shared()
     bind(center.playCommand) { store in store.resumePlayback() }
-    bind(center.pauseCommand) { store in store.playback.pausePlayback() }
-    bind(center.togglePlayPauseCommand) { store in
-      if store.playback.isPlaying { store.playback.pausePlayback() } else { store.resumePlayback() }
-    }
+    bind(center.pauseCommand) { store in store.pausePlayback() }
+    bind(center.togglePlayPauseCommand) { store in store.togglePlayback() }
     bind(center.nextTrackCommand) { $0.next() }
     commands.append((center.changePlaybackPositionCommand,
       center.changePlaybackPositionCommand.addTarget { [weak self] event in
@@ -77,15 +75,15 @@ extension Store {
   func updateBackgroundPlayback() {
     playback.player.audiovisualBackgroundPlaybackPolicy = backgroundPlaybackEnabled ? .continuesIfPossible : .pauses
     if !backgroundPlaybackEnabled && UIApplication.shared.applicationState == .background {
-      playback.pausePlayback()
+      pausePlayback()
     }
   }
   var backgroundPlaybackEnabled: Bool {
     UserDefaults.standard.object(forKey: "backgroundPlayback") == nil || UserDefaults.standard.bool(forKey: "backgroundPlayback")
   }
   func sceneChanged(_ phase: ScenePhase) {
-    updateBackgroundPlayback()
-    if phase == .background && !backgroundPlaybackEnabled { playback.pausePlayback() }
+    if phase == .active { playback.resetStallRecoveryDeadline() }
+    if phase == .background && !backgroundPlaybackEnabled { pausePlayback() }
     nowPlaying?.update()
   }
 }

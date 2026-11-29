@@ -70,10 +70,15 @@ struct PlaybackResume {
   private(set) var generation = UUID()
   private(set) var pendingResume: PlaybackResume?
   private var replayRequest: UUID?
-  var wantsPlayback: Bool { pendingResume?.playing ?? (replayRequest != nil || player.rate != 0) }
+  var wantsPlayback: Bool {
+    pendingResume?.playing
+      ?? (replayRequest != nil || player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+  }
   private(set) var requestedQuality: Int?
   private var task: Task<Void, Never>?
   private var stallMonitor: Task<Void, Never>?
+  @ObservationIgnored private var stallRecoveryRevision = UUID()
+  @ObservationIgnored private var pausedByRequest = false
   private var automaticRecoveries = 0
   private var watchdog: Task<Void, Never>?
   private(set) var requestedBVID: String?
@@ -138,6 +143,8 @@ struct PlaybackResume {
   }
   #endif
   func pausePlayback() {
+    pausedByRequest = true
+    resetStallRecoveryDeadline()
     replayRequest = nil
     pendingResume?.playing = false
     player.pause()
@@ -146,13 +153,18 @@ struct PlaybackResume {
     #endif
     saveCurrentProgress()
   }
-  func continuePlayback() {
+  func resetStallRecoveryDeadline() { stallRecoveryRevision = UUID() }
+  func continuePlayback(api: API? = nil) {
     #if os(macOS)
     sleepPausedGeneration = nil
     #endif
     if pendingResume != nil {
+      pausedByRequest = false
       pendingResume?.playing = true
       if player.currentItem?.status == .readyToPlay { player.playImmediately(atRate: speed) }
+    } else if let api, !isOffline, player.currentItem?.status == .failed, selectedQuality > 0 {
+      selectQuality(selectedQuality, api: api, force: true,
+        restoring: PlaybackResume(position: positionSeconds, playing: true))
     } else if !wantsPlayback { togglePlayback() }
   }
   func togglePlayback() {
@@ -160,14 +172,12 @@ struct PlaybackResume {
     sleepPausedGeneration = nil
     #endif
     if pendingResume != nil {
-      pendingResume?.playing.toggle()
-      if pendingResume?.playing == true, player.currentItem?.status == .readyToPlay {
-        player.playImmediately(atRate: speed)
-      } else { player.pause() }
+      if wantsPlayback { pausePlayback() } else { continuePlayback() }
       return
     }
     guard player.currentItem != nil else { return }
     if wantsPlayback { pausePlayback(); return }
+    pausedByRequest = false
     let duration = player.currentItem?.duration.seconds ?? 0
     let current = player.currentTime().seconds
     if duration.isFinite, duration > 0, current.isFinite, current >= duration - 0.25 {
@@ -299,7 +309,7 @@ struct PlaybackResume {
     let preferred = qualityDefaults.integer(forKey: "quality")
     return available.contains(preferred) ? preferred : available.first ?? 0
   }
-  func selectQuality(_ qn: Int, api: API, force: Bool = false) {
+  func selectQuality(_ qn: Int, api: API, force: Bool = false, restoring: PlaybackResume? = nil) {
     guard let d = detail, !isOffline,
       force || qn != (requestedQuality ?? selectedQuality) || error != nil else { return }
     // Remember the user's choice, never the temporary fallback of a video that
@@ -308,7 +318,7 @@ struct PlaybackResume {
     // The old item is already detached during a switch. Keep its position and
     // playback intent if another quality (or retry) supersedes that request.
     let time = player.currentTime().seconds
-    let resume = pendingResume ?? PlaybackResume(
+    let resume = restoring ?? pendingResume ?? PlaybackResume(
       position: max(0, time.isFinite ? time : positionSeconds),
       playing: player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
     beginChange()
@@ -331,6 +341,7 @@ struct PlaybackResume {
     try Task.checkCancellation()
     guard token == generation else { throw CancellationError() }
     if pendingResume == nil { pendingResume = PlaybackResume(position: position, playing: playing) }
+    pausedByRequest = pendingResume?.playing == false
     positionSeconds = position
     let loadStarted = ContinuousClock.now
     func elapsed() -> Int {
@@ -460,9 +471,15 @@ struct PlaybackResume {
     stallMonitor = Task { [weak self] in
       var waitingSince: ContinuousClock.Instant?
       var progress = PlaybackProgressDeadline()
+      var revision: UUID?
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled, let self, token == self.generation else { return }
+        if self.pausedByRequest || revision != self.stallRecoveryRevision {
+          waitingSince = nil
+          revision = self.stallRecoveryRevision
+        }
+        guard !self.pausedByRequest else { continue }
         if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate || self.player.currentItem?.status == .failed {
           if waitingSince == nil { waitingSince = .now; progress = PlaybackProgressDeadline() }
           if let item = self.player.currentItem, item.status == .readyToPlay,
@@ -480,6 +497,12 @@ struct PlaybackResume {
             }
           }
           let bytes = await self.networkStats()["videoBytes"] ?? 0
+          guard !Task.isCancelled, token == self.generation else { return }
+          guard !self.pausedByRequest, revision == self.stallRecoveryRevision else { continue }
+          guard self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate || self.player.currentItem?.status == .failed else {
+            waitingSince = nil
+            continue
+          }
           if let waitingSince, self.player.currentItem?.status == .failed || progress.expired(
             now: waitingSince.duration(to: .now), videoBytes: bytes,
             mediaTime: self.player.currentTime().seconds) {
@@ -491,7 +514,8 @@ struct PlaybackResume {
               return
             }
             self.automaticRecoveries += 1
-            self.selectQuality(self.selectedQuality, api: api, force: true)
+            self.selectQuality(self.selectedQuality, api: api, force: true,
+              restoring: PlaybackResume(position: self.positionSeconds, playing: true))
             return
           }
         } else {
@@ -674,6 +698,8 @@ struct PlaybackResume {
     localURL = url
     loading = true
     let token = generation
+    let resume = restoring ?? PlaybackResume(position: 0, playing: true)
+    pendingResume = resume
     loadingMessage = "正在读取缓存视频"
     task = Task {
       do {
@@ -681,13 +707,15 @@ struct PlaybackResume {
         try Task.checkCancellation()
         guard token == generation else { return }
         let item = AVPlayerItem(url: compatible)
-        install(item, token: token, position: restoring?.position ?? 0, playing: restoring?.playing ?? true, managedStartup: true)
-        try await awaitStartup(item, token: token, playing: restoring?.playing ?? true)
+        install(item, token: token, position: resume.position, playing: resume.playing, managedStartup: true)
+        try await awaitStartup(item, token: token, playing: resume.playing)
+        pendingResume = nil
         loading = false
         sourceFormat = "本地缓存"
       } catch {
         guard token == generation else { return }
         releaseItem()
+        pendingResume = nil
         fail(error, token: token)
       }
     }
@@ -803,6 +831,7 @@ struct PlaybackResume {
     buffering = false
     failureCode = ""
     generation = UUID()
+    pausedByRequest = false
     seekRequest = nil
     seekTargetSeconds = nil
     pendingResume = nil
