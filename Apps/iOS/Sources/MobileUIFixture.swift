@@ -225,6 +225,17 @@
           "member": ["mid": "1", "uname": "本地测试"], "content": ["message": "通知回复测试"], "ctime": 1_790_000_001]]
       } else if path == "/x/v2/reply/reply" {
         data = ["root": ["rpid": 1], "replies": [], "page": ["count": 0]]
+      } else if path == "/x/v2/reply/wbi/main",
+        ProcessInfo.processInfo.arguments.contains("--qa-comments-pagination")
+      {
+        let pagination = query.first { $0.name == "pagination_str" }?.value
+        if pagination?.contains("next-comments") == true {
+          data = ["cursor": ["is_end": true, "all_count": 12],
+                  "replies": (1...12).map { ["rpid": $0, "content": ["message": "第二页的测试评论 \($0)"]] }]
+        } else {
+          data = ["cursor": ["is_end": false, "all_count": 12,
+                             "pagination_reply": ["next_offset": "next-comments"]], "replies": []]
+        }
       } else if path.hasPrefix("/x/v2/reply") {
         data = [
           "cursor": ["is_end": true, "all_count": 1],
@@ -322,7 +333,14 @@
           data["messages"] = messages
         }
       } else if path == "/x/polymer/web-dynamic/v1/feed/all" {
-        data = ["items": [], "has_more": false]
+        let videoFeed = query.contains { $0.name == "type" && $0.value == "video" }
+        let rows: [[String: Any]] = populated && videoFeed ? videos.map { video in
+          ["id_str": video["bvid"]!, "modules": [
+            "module_author": video["owner"]!,
+            "module_dynamic": ["major": ["archive": video]],
+          ]]
+        } : []
+        data = ["items": rows, "has_more": false]
       } else if path == "/x/v3/fav/folder/created/list-all" {
         data = [
           "list": populated

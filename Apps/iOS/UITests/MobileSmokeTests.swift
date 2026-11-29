@@ -49,9 +49,38 @@ import UIKit
     XCTAssertTrue(filter.waitForExistence(timeout: 10))
     filter.buttons["视频"].tap()
     XCTAssertTrue(filter.buttons["视频"].isSelected)
+    XCTAssertTrue(app.buttons["video-card-BV1xx411c7mD"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["video-card-BV1yy411c7mD2"].exists)
+    attach("feedback-dynamic-video-grid", app: app)
     filter.buttons["全部"].tap()
     XCTAssertTrue(filter.buttons["全部"].isSelected)
-    attach("feedback-dynamic-filter", app: app)
+  }
+
+  func testCommentsLoadMoreFromEmptyPageAndReturnToTop() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-navigation", "--qa-comments-pagination"]
+    app.launch()
+    let scroll = app.scrollViews["player-information"]
+    XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+    let comments = app.buttons["评论 12"]
+    for _ in 0..<5 where !comments.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(comments.isHittable)
+    comments.tap()
+
+    let loadMore = app.buttons["comments-load-more"]
+    for _ in 0..<5 where !loadMore.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(loadMore.isHittable)
+    loadMore.tap()
+    let reply = app.staticTexts["第二页的测试评论 1"]
+    for _ in 0..<4 where !reply.isHittable { scroll.swipeUp() }
+    XCTAssertTrue(reply.isHittable)
+    scroll.swipeUp()
+    scroll.swipeUp()
+    XCTAssertFalse(loadMore.exists)
+    let top = app.buttons["player-scroll-to-top"]
+    XCTAssertTrue(top.isHittable)
+    top.tap()
+    XCTAssertTrue(top.waitForNonExistence(timeout: 5))
   }
 
   func testFeedbackControlsAutoHideNormalDanmakuAndPiPPreference() throws {
@@ -794,8 +823,10 @@ import UIKit
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 2)
     attach("fullscreen-controls-after-hold", app: app)
     app.buttons["退出全屏"].coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.15)).tap()
-    XCTAssertTrue(app.buttons["播放详情"].waitForExistence(timeout: 5))
-    app.buttons["播放详情"].tap()
+    let details = app.buttons["播放详情"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: details)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    details.tap()
     XCTAssertTrue(waitForValue("temporary-speed-status", "未启用", app: app))
   }
 
@@ -882,6 +913,7 @@ import UIKit
     }
     app.buttons["全屏"].tap()
     XCTAssertTrue(app.buttons["退出全屏"].waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(app.frame.width, app.frame.height)
     attach("ipad-explicit-fullscreen", app: app)
     app.buttons["退出全屏"].tap()
     XCTAssertTrue(app.buttons["全屏"].waitForExistence(timeout: 5))

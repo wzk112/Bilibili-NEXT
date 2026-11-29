@@ -75,9 +75,7 @@ struct MobilePlayerWindowReader: UIViewControllerRepresentable {
     }
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
-      // SwiftUI onAppear runs while the fullScreenCover is still being presented.
-      // UIKit temporarily narrows the supported mask during that transition.
-      // Request geometry only after the presentation has finished.
+      // Resume geometry requests after the current presentation finishes.
       let complete = { [weak self] in
         guard let self, let window = self.view.window else { return }
         self.connect?(window)
@@ -111,6 +109,7 @@ struct MobileVideoPlayer: View {
   @Environment(\.columnNavigation) private var columns
   @Bindable var store: Store
   @State private var fullscreen = false
+  @State private var enteringFullscreen = false
   @State private var automaticFullscreen = false
   @State private var onScreen = false
   @State private var checkedInitialOrientation = false
@@ -125,9 +124,14 @@ struct MobileVideoPlayer: View {
       if fullscreen { Color.black }
       else {
         MobileVideoSurface(store: store, fullscreen: false) {
+          guard !enteringFullscreen else { return }
           automaticFullscreen = false
-          if !columns && !expandedPhoneWindow { orientation.remember() }
-          fullscreen = true
+          if UIDevice.current.userInterfaceIdiom == .phone && !columns && !expandedPhoneWindow {
+            orientation.remember()
+            enteringFullscreen = true
+          } else {
+            fullscreen = true
+          }
         }
       }
     }
@@ -135,13 +139,34 @@ struct MobileVideoPlayer: View {
     .onAppear { onScreen = true }
     .onDisappear {
       onScreen = false
-      if !fullscreen { orientation.restore() }
+      if !fullscreen {
+        enteringFullscreen = false
+        orientation.restore()
+      }
+    }
+    .task(id: enteringFullscreen) {
+      guard enteringFullscreen else { return }
+      orientation.landscape()
+      let deadline = ContinuousClock.now + .seconds(1.5)
+      // Wait for the window rotation before switching to the fullscreen surface.
+      while ContinuousClock.now < deadline && orientation.error == nil {
+        if orientation.interfaceOrientation.isLandscape,
+          orientation.window?.rootViewController?.transitionCoordinator == nil { break }
+        do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+      }
+      guard !Task.isCancelled, onScreen, store.showPlayer else { return }
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        fullscreen = true
+        enteringFullscreen = false
+      }
     }
     .task {
       guard UIDevice.current.userInterfaceIdiom == .phone, !columns, !expandedPhoneWindow, !checkedInitialOrientation else { return }
       checkedInitialOrientation = true
       do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-      if onScreen && store.showPlayer && !fullscreen && !suppressAutomaticFullscreen
+      if onScreen && store.showPlayer && !fullscreen && !enteringFullscreen && !suppressAutomaticFullscreen
         && orientation.interfaceOrientation.isLandscape {
         automaticFullscreen = true
         fullscreen = true
@@ -156,12 +181,17 @@ struct MobileVideoPlayer: View {
         suppressAutomaticFullscreen = false
         if automaticFullscreen { fullscreen = false; automaticFullscreen = false }
       } else if device.isLandscape && store.showPlayer && onScreen
-        && !fullscreen && !suppressAutomaticFullscreen {
+        && !fullscreen && !enteringFullscreen && !suppressAutomaticFullscreen {
         automaticFullscreen = true
         fullscreen = true
       }
     }
-    .onChange(of: store.showPlayer) { if !store.showPlayer { fullscreen = false } }
+    .onChange(of: store.showPlayer) {
+      if !store.showPlayer {
+        enteringFullscreen = false
+        fullscreen = false
+      }
+    }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
       orientation.resumePendingRequest()
     }
@@ -177,7 +207,6 @@ struct MobileVideoPlayer: View {
         }.frame(width: geometry.size.width, height: geometry.size.height)
       }
       .background(Color.black.ignoresSafeArea()).statusBarHidden()
-      .background(MobilePlayerWindowReader(orientation: orientation, requestLandscape: !automaticFullscreen && !expandedPhoneWindow))
       .alert("无法调整屏幕方向", isPresented: Binding(get: { orientation.error != nil }, set: { if !$0 { orientation.error = nil } })) {
         Button("好") { orientation.error = nil }
       } message: { Text(orientation.error ?? "") }
@@ -191,13 +220,14 @@ struct MobileVideoSurface: View {
   var toggleFullscreen: () -> Void
   private var pip: MobilePiPSession { store.mobilePiP }
   @State private var visible = true
-  @State private var position = 0.0
-  @State private var seeking = false
+  @State private var sliderPosition: Double?
+  @State private var gesturePosition: Double?
   @State private var settings = false
   @State private var interaction = UUID()
   @AppStorage("danmakuEnabled") private var danmaku = true
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  private var seeking: Bool { sliderPosition != nil || gesturePosition != nil }
   private var idleKey: String {
     "\(interaction):\(visible):\(store.playback.isPlaying):\(store.playback.loading):\(store.playback.buffering):\(seeking):\(settings):\(scenePhase):\(voiceOver)"
   }
@@ -205,11 +235,16 @@ struct MobileVideoSurface: View {
   private var duration: Double {
     store.playback.durationSeconds.isFinite ? max(0, store.playback.durationSeconds) : 0
   }
+  private var displayedPosition: Double {
+    let seconds = sliderPosition ?? gesturePosition ?? store.playback.seekTargetSeconds
+      ?? store.playback.positionSeconds
+    return seconds.isFinite ? min(max(0, seconds), duration) : 0
+  }
   var body: some View {
     ZStack {
       MobileNativePlayer(store: store, pip: pip, fullscreen: fullscreen, onSwipeDown: {
         if fullscreen { toggleFullscreen() } else { store.returnFromPlayer() }
-      }, onSingleTap: { visible.toggle(); interaction = UUID() })
+      }, onSingleTap: { visible.toggle(); interaction = UUID() }, onSeekPreview: { gesturePosition = $0 })
         .ignoresSafeArea(edges: fullscreen ? .all : [])
 
       Group {
@@ -270,16 +305,13 @@ struct MobileVideoSurface: View {
             }.accessibilityLabel("播放或暂停")
               .accessibilityValue(store.playback.isPlaying ? "正在播放" : "已暂停")
               .accessibilityIdentifier("player-play-pause")
-            Text(clock(seeking ? position : store.playback.positionSeconds)).font(.caption.monospacedDigit())
-            Slider(value: $position, in: 0...max(1, duration), onEditingChanged: { editing in
-              seeking = editing
-              if !editing && store.playback.durationSeconds.isFinite && store.playback.durationSeconds > 0 {
-                store.playback.seek(to: position)
-              }
-            }).accessibilityLabel("播放进度")
-              .accessibilityValue(clock(seeking ? position : store.playback.positionSeconds))
-              .accessibilityIdentifier("player-progress")
-              .disabled(!store.playback.durationSeconds.isFinite || store.playback.durationSeconds <= 0)
+            Text(clock(displayedPosition)).font(.caption.monospacedDigit())
+            MobileProgressSlider(value: displayedPosition, duration: duration) { position in
+              sliderPosition = position
+            } onFinish: { target in
+              if let target, duration > 0 { store.playback.seek(to: target) }
+              sliderPosition = nil
+            }.frame(maxWidth: .infinity, minHeight: 44)
             Text(clock(store.playback.durationSeconds)).font(.caption.monospacedDigit())
             Button(action: toggleFullscreen) {
               Image(systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").frame(width: 44, height: 44).contentShape(.rect)
@@ -305,14 +337,21 @@ struct MobileVideoSurface: View {
           .padding(.horizontal, 24).padding(.vertical, 50)
       }
     }.background(.black)
-      .onChange(of: store.playback.positionSeconds, initial: true) {
-        if !seeking { position = store.playback.positionSeconds.isFinite ? min(max(0, store.playback.positionSeconds), max(1, duration)) : 0 }
+      .onChange(of: scenePhase) {
+        if scenePhase != .active {
+          sliderPosition = nil
+          gesturePosition = nil
+          store.playback.endTemporarySpeed()
+        }
       }
-      .onChange(of: scenePhase) { if scenePhase != .active { store.playback.endTemporarySpeed() } }
       .onChange(of: store.playback.isPlaying) { if !store.playback.isPlaying { visible = true } }
       .onChange(of: seeking) { wakeControls() }
       .onChange(of: settings) { wakeControls() }
-      .onChange(of: store.playback.selectedCID) { wakeControls() }
+      .onChange(of: store.playback.generation) {
+        sliderPosition = nil
+        gesturePosition = nil
+        wakeControls()
+      }
       .onChange(of: store.playerControlsRevision) { wakeControls() }
       .task(id: idleKey) {
         guard visible, store.playback.isPlaying, !store.playback.loading, !store.playback.buffering,
@@ -321,5 +360,60 @@ struct MobileVideoSurface: View {
         visible = false
       }
       .sheet(isPresented: $settings) { MobileDanmakuSettings() }
+  }
+}
+
+private struct MobileProgressSlider: UIViewRepresentable {
+  let value: Double
+  let duration: Double
+  var onPreview: (Double) -> Void
+  var onFinish: (Double?) -> Void
+
+  func makeCoordinator() -> Coordinator { Coordinator(slider: self) }
+
+  func makeUIView(context: Context) -> UISlider {
+    let control = UISlider()
+    control.accessibilityLabel = "播放进度"
+    control.accessibilityIdentifier = "player-progress"
+    control.minimumTrackTintColor = .white
+    control.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.35)
+    control.setThumbImage(thumb(size: 14, color: .white), for: .normal)
+    control.setThumbImage(thumb(size: 18, color: .white), for: .highlighted)
+    control.setThumbImage(thumb(size: 14, color: UIColor.white.withAlphaComponent(0.45)), for: .disabled)
+    let coordinator = context.coordinator
+    control.addTarget(coordinator, action: #selector(Coordinator.started(_:)), for: .touchDown)
+    control.addTarget(coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+    control.addTarget(coordinator, action: #selector(Coordinator.finished(_:)), for: [.touchUpInside, .touchUpOutside])
+    control.addTarget(coordinator, action: #selector(Coordinator.cancelled), for: .touchCancel)
+    return control
+  }
+
+  func updateUIView(_ control: UISlider, context: Context) {
+    context.coordinator.slider = self
+    control.isEnabled = duration > 0
+    let maximum = Float(max(1, duration))
+    if control.maximumValue != maximum { control.maximumValue = maximum }
+    if !control.isTracking { control.value = Float(value) }
+    control.accessibilityValue = clock(value)
+  }
+
+  private func thumb(size: CGFloat, color: UIColor) -> UIImage {
+    UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { context in
+      color.setFill()
+      context.cgContext.fillEllipse(in: CGRect(x: 0, y: 0, width: size, height: size))
+    }
+  }
+
+  @MainActor final class Coordinator: NSObject {
+    var slider: MobileProgressSlider
+    init(slider: MobileProgressSlider) { self.slider = slider }
+
+    @objc func started(_ control: UISlider) { slider.onPreview(Double(control.value)) }
+    @objc func changed(_ control: UISlider) {
+      if control.isTracking { slider.onPreview(Double(control.value)) }
+      else { slider.onFinish(Double(control.value)) }
+    }
+    @objc func finished(_ control: UISlider) { slider.onFinish(Double(control.value)) }
+    @objc func cancelled() { slider.onFinish(nil) }
   }
 }

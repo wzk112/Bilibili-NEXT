@@ -13,6 +13,7 @@ struct MobileDynamics: View {
   @State private var generation = UUID()
   @State private var videoOnly = false
   @State private var loadedFeedID = ""
+  private var videos: [Video] { Video.deduplicated(items.compactMap(\.video)) }
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 20) {
@@ -32,7 +33,10 @@ struct MobileDynamics: View {
             "暂无动态", systemImage: "person.2",
             description: Text("关注 UP 主后，新动态会显示在这里。下拉可以刷新。"))
         }
-        ForEach(items) { entry in
+        if videoOnly && !videos.isEmpty {
+          MobileVideoGrid(videos: videos, store: store).accessibilityIdentifier("dynamic-video-grid")
+        }
+        ForEach(videoOnly ? items.filter { $0.video == nil } : items) { entry in
           MobileDynamicCard(store: store, entry: entry).padding(16).background(
             .regularMaterial, in: .rect(cornerRadius: AppMetrics.panelRadius))
         }
@@ -43,7 +47,7 @@ struct MobileDynamics: View {
         if !items.isEmpty && hasMore && !busy {
           Button("加载更多动态") { Task { await load() } }.buttonStyle(.appGlassButton)
         }
-      }.padding(16).frame(maxWidth: 760).frame(maxWidth: .infinity)
+      }.padding(16).frame(maxWidth: videoOnly ? 1280 : 760).frame(maxWidth: .infinity)
     }.navigationTitle("动态").toolbar {
       Button {
         if store.account == nil { store.login() } else { composing = true }

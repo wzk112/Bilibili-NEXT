@@ -677,8 +677,9 @@ struct WebTarget: Identifiable {
     }
     state["startupSamples"] = qaTransferSamples
     state["bvid"] = playback.detail?.video.bvid ?? ""
-    state["commentCount"] = comments.count
-    state["commentCountLoaded"] = comments.hasLoadedCount
+    let activeComments = playerNavigation.current?.comments ?? comments
+    state["commentCount"] = activeComments.count
+    state["commentCountLoaded"] = activeComments.hasLoadedCount
     state["metadataCommentCount"] = playback.detail?.counts.replies ?? -1
     let folder = AppPaths.support.appendingPathComponent("QA")
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

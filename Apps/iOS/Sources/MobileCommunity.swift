@@ -31,11 +31,10 @@ struct MobileComments: View {
   let aid: Int
   @Bindable var model: Comments
   var type = 1
-  @Environment(\.dynamicTypeSize) private var textSize
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 18) {
       HStack {
-        Text(model.hasLoadedCount ? "评论 \(model.count ?? 0)" : "评论").font(.headline)
+        Text(model.hasLoadedCount ? "评论 \(model.count)" : "评论").font(.headline)
         Spacer()
         Picker("排序", selection: $model.sort) {
           Text("最热").tag(1)
@@ -44,34 +43,36 @@ struct MobileComments: View {
       }.onChange(of: model.sort) { model.load(aid: aid, type: type, api: store.api) }
       MobileCommentComposer(store: store, aid: aid, model: model)
       ForEach(model.items) { reply in
-        MobileReply(store: store, reply: reply, model: model, aid: aid)
-        ForEach(model.expanded[reply.id] ?? reply.children) { child in
-          MobileReply(store: store, reply: child, model: model, aid: aid).padding(.leading, 22)
+        VStack(alignment: .leading, spacing: 18) {
+          MobileReply(store: store, reply: reply, model: model, aid: aid)
+          let children = model.expanded[reply.id] ?? reply.children
+          ForEach(children) { child in
+            MobileReply(store: store, reply: child, model: model, aid: aid).padding(.leading, 22)
+          }
+          if reply.count > children.count && model.childHasMore[reply.id] != false {
+            Button(model.childLoading.contains(reply.id) ? "加载中" : "共 \(reply.count) 条回复 · 展开更多") {
+              Task { await model.children(reply, aid: aid, api: store.api) }
+            }.disabled(model.childLoading.contains(reply.id))
+          }
+          if let error = model.childErrors[reply.id] {
+            Text(error).font(.caption).foregroundStyle(.secondary)
+          }
+          Divider()
         }
-        if reply.count > (model.expanded[reply.id] ?? reply.children).count
-          && model.childHasMore[reply.id] != false
-        {
-          Button(model.childLoading.contains(reply.id) ? "加载中" : "共 \(reply.count) 条回复 · 展开更多") {
-            Task { await model.children(reply, aid: aid, api: store.api) }
-          }.disabled(model.childLoading.contains(reply.id))
-        }
-        if let error = model.childErrors[reply.id] {
-          Text(error).font(.caption).foregroundStyle(.secondary)
-        }
-        Divider()
       }
-      if model.loading { ProgressView().frame(maxWidth: .infinity) }
       if let error = model.error {
         MobileError(text: error) {
-          model.load(aid: aid, type: type, api: store.api, more: !model.items.isEmpty)
+          requestPage()
         }
-      }
-      if model.hasMore && !model.loading {
-        Button("加载更多评论") {
-          model.load(aid: aid, type: type, api: store.api, more: !model.items.isEmpty)
-        }.buttonStyle(.appGlassButton).frame(maxWidth: .infinity)
-      }
-      if !model.loading && model.items.isEmpty && model.error == nil {
+      } else if model.hasMore {
+        Button(action: requestPage) {
+          if model.loading { ProgressView().accessibilityLabel("正在加载评论") }
+          else { Text("加载更多评论") }
+        }.buttonStyle(.appGlassButton).disabled(model.loading).frame(maxWidth: .infinity)
+          .accessibilityIdentifier("comments-load-more")
+      } else if model.loading {
+        ProgressView().frame(maxWidth: .infinity)
+      } else if model.items.isEmpty && model.hasLoadedCount {
         Text("还没有评论").foregroundStyle(.secondary)
       }
     }.task(id: "\(type):\(aid)") { model.loadIfNeeded(aid: aid, type: type, api: store.api) }
@@ -79,6 +80,17 @@ struct MobileComments: View {
       .sheet(isPresented: Binding(get: { model.replyingTo != nil }, set: { if !$0 { model.replyingTo = nil } })) {
         MobileReplyComposerSheet(store: store, aid: aid, model: model)
       }
+  }
+  private func requestPage() {
+    model.load(aid: aid, type: type, api: store.api, more: model.hasMore)
+  }
+}
+
+extension View {
+  func mobileComposerField() -> some View {
+    textFieldStyle(.plain).padding(.horizontal, 12).padding(.vertical, 8)
+      .frame(minHeight: 44)
+      .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
   }
 }
 
@@ -100,8 +112,8 @@ struct MobileCommentComposer: View {
         }
       }
       TextField(store.account == nil ? "登录后评论" : "发表评论", text: $model.draft, axis: .vertical)
-        .lineLimit(2...6).textFieldStyle(.plain).padding(12)
-        .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius)).disabled(model.sending)
+        .lineLimit(2...6).fixedSize(horizontal: false, vertical: true)
+        .mobileComposerField().disabled(model.sending)
         .accessibilityIdentifier("comment-draft")
       let composeLayout =
         textSize.isAccessibilitySize

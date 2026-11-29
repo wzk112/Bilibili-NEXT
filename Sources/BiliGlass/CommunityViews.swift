@@ -59,7 +59,7 @@ struct CommentsView: View {
       }
       LoadMoreFooter(loading: comments.loading, hasMore: comments.hasMore, error: comments.error,
                      count: comments.items.count, title: "加载更多评论") {
-        comments.load(aid: aid, type: resourceType, api: store.api, more: !comments.items.isEmpty)
+        comments.load(aid: aid, type: resourceType, api: store.api, more: comments.hasMore)
       }
       if requestedInitialPage && !comments.loading && comments.items.isEmpty && comments.error == nil {
         Text("还没有评论").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(20)

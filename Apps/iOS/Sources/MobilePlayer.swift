@@ -30,6 +30,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
   var fullscreen = false
   var onSwipeDown: (() -> Void)? = nil
   var onSingleTap: (() -> Void)? = nil
+  var onSeekPreview: ((Double?) -> Void)? = nil
   @AppStorage("danmakuEnabled") private var enabled = true
   @AppStorage("danmakuOpacity") private var opacity = 0.85
   @AppStorage("danmakuScale") private var scale = 1.0
@@ -61,6 +62,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     surface.addSubview(context.coordinator.volumeView)
     context.coordinator.onSwipeDown = onSwipeDown
     context.coordinator.onSingleTap = onSingleTap
+    context.coordinator.onSeekPreview = onSeekPreview
     context.coordinator.fullscreen = fullscreen
     surface.accessibilityHint = "双击播放或暂停，横向拖动调整进度，全屏左侧滑动调亮度、右侧调音量，中间下滑返回，长按临时加速"
     surface.accessibilityIdentifier = "video-player"
@@ -127,8 +129,9 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     context.coordinator.picture?.canStartPictureInPictureAutomaticallyFromInline = automaticPiP
     context.coordinator.onSwipeDown = onSwipeDown
     context.coordinator.onSingleTap = onSingleTap
+    context.coordinator.onSeekPreview = onSeekPreview
     context.coordinator.fullscreen = fullscreen
-    if UIApplication.shared.applicationState != .active { context.coordinator.cancelPan() }
+    if UIApplication.shared.applicationState != .active { context.coordinator.cancelPan(notify: false) }
     context.coordinator.canvas.configure(items: store.danmaku.items, enabled: enabled, opacity: opacity, scale: scale, area: area, playing: store.playback.isPlaying, fullscreen: fullscreen)
     context.coordinator.caption.text = store.extras.text(at: store.playback.positionSeconds)
     context.coordinator.caption.isHidden = context.coordinator.caption.text?.isEmpty != false
@@ -138,6 +141,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
   static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
     coordinator.ready = nil
     coordinator.canvas.stop()
+    coordinator.onSeekPreview = nil
     coordinator.cancelPan()
     coordinator.onSwipeDown = nil
     coordinator.store.playback.endTemporarySpeed()
@@ -184,6 +188,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     }()
     var onSwipeDown: (() -> Void)?
     var onSingleTap: (() -> Void)?
+    var onSeekPreview: ((Double?) -> Void)?
     var fullscreen = false
     let volumeView = MPVolumeView(frame: CGRect(x: -1000, y: 0, width: 100, height: 40))
     private var adjustment: String?
@@ -212,7 +217,8 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
         && store.playback.positionSeconds.isFinite && !store.playback.loading
         && store.playback.player.currentItem?.status == .readyToPlay
     }
-    func cancelPan() {
+    func cancelPan(notify: Bool = true) {
+      if notify && seekItem != nil { onSeekPreview?(nil) }
       panAxis = nil
       adjustment = nil
       seekItem = nil
@@ -227,11 +233,11 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
         panAxis = abs(velocity.x) > abs(velocity.y) ? .horizontal : .vertical
         if panAxis == .horizontal {
           guard canSeek else { cancelPan(); return }
-          seekStart = max(0, min(store.playback.positionSeconds, store.playback.durationSeconds))
+          seekStart = max(0, min(store.playback.seekTargetSeconds ?? store.playback.positionSeconds, store.playback.durationSeconds))
           seekDuration = store.playback.durationSeconds
           seekTarget = seekStart
           seekItem = store.playback.player.currentItem
-          seekPreview.isHidden = false
+          updateSeekPreview()
         } else if fullscreen {
           let fraction = gesture.location(in: view).x / max(1, view.bounds.width)
           adjustment = fraction < 0.35 ? "亮度" : fraction > 0.65 ? "音量" : nil
@@ -255,8 +261,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
         guard canSeek, seekItem === store.playback.player.currentItem else { cancelPan(); return }
         let delta = Double(gesture.translation(in: view).x / max(1, view.bounds.width)) * min(120, seekDuration)
         seekTarget = max(0, min(seekDuration, seekStart + delta))
-        let seconds = Int((seekTarget - seekStart).rounded())
-        seekPreview.text = "  \(clock(seekTarget)) / \(clock(seekDuration))  \(seconds >= 0 ? "+" : "")\(seconds) 秒  "
+        updateSeekPreview()
       case .ended:
         defer { cancelPan() }
         guard UIApplication.shared.applicationState == .active else { return }
@@ -271,6 +276,12 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
       case .cancelled, .failed: cancelPan()
       default: break
       }
+    }
+    private func updateSeekPreview() {
+      let seconds = Int((seekTarget - seekStart).rounded())
+      seekPreview.text = "  \(clock(seekTarget)) / \(clock(seekDuration))  \(seconds >= 0 ? "+" : "")\(seconds) 秒  "
+      seekPreview.isHidden = false
+      onSeekPreview?(seekTarget)
     }
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
       guard let pan = gesture as? UIPanGestureRecognizer, let view = pan.view else { return true }
@@ -374,6 +385,7 @@ struct MobileMiniPlayer: View {
 struct MobilePlayerContent: View {
   @Environment(\.columnNavigation) private var columns
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("showRelatedVideos") private var showRelatedVideos = true
   @Bindable var store: Store
   @Bindable var visit: MobileVideoVisit
@@ -385,6 +397,8 @@ struct MobilePlayerContent: View {
   @State private var queueList: MobileQueueKind?
   @State private var dmText = ""
   @State private var openedTabletComments = false
+  @State private var canScrollToTop = false
+  @State private var playerWindowSize = CGSize.zero
   @AppStorage("danmakuEnabled") private var dmEnabled = true
   @AppStorage("autoPlayNext") private var autoNext = false
   @AppStorage("autoPlayParts") private var autoParts = true
@@ -407,7 +421,16 @@ struct MobilePlayerContent: View {
               }.accessibilityLabel("收起播放器").accessibilityIdentifier("return-from-player")
             }
           }
-          ToolbarItem(placement: .topBarTrailing) {
+          ToolbarItemGroup(placement: .topBarTrailing) {
+            if canScrollToTop {
+              Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                  visit.scroll.scrollTo(edge: .top)
+                }
+              } label: {
+                Image(systemName: "arrow.up")
+              }.accessibilityLabel("回到顶部").accessibilityIdentifier("player-scroll-to-top")
+            }
             if store.playerNavigation.root?.id != visit.id && store.playerNavigation.root != nil {
               Button {
                 store.returnFromPlayer()
@@ -427,7 +450,7 @@ struct MobilePlayerContent: View {
           guard store.playerNavigation.active == visit.id || store.playerNavigation.root == nil,
             let detail = store.playback.detail, detail.aid > 0
           else { return }
-          store.comments.loadIfNeeded(aid: detail.aid, api: store.api)
+          visit.comments.loadIfNeeded(aid: detail.aid, api: store.api)
           #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--qa-favorites")
               || MobileFavoriteFixture.enabled
@@ -499,8 +522,9 @@ struct MobilePlayerContent: View {
   }
   private var playerLayout: some View {
     GeometryReader { geometry in
-      if UIDevice.current.userInterfaceIdiom == .pad || (geometry.size.width >= 700 && geometry.size.height >= 480) {
-        tabletPlayer(size: geometry.size)
+      let window = playerWindowSize == .zero ? geometry.size : playerWindowSize
+      if UIDevice.current.userInterfaceIdiom == .pad || (window.width >= 700 && window.height >= 480) {
+        tabletPlayer(size: geometry.size, windowHeight: window.height)
       } else {
         VStack(spacing: 0) {
           video.frame(height: min(geometry.size.width * 9 / 16, max(150, geometry.size.height * 0.48)))
@@ -508,6 +532,7 @@ struct MobilePlayerContent: View {
         }
       }
     }
+    .background(MobileWindowSizeReader { playerWindowSize = $0 })
     .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
       guard value.startLocation.x < 24, value.translation.width > 90,
         abs(value.translation.height) < value.translation.width * 0.5 else { return }
@@ -515,8 +540,9 @@ struct MobilePlayerContent: View {
       else { store.playerNavigation.path.removeLast() }
     })
   }
-  private func tabletPlayer(size: CGSize) -> some View {
-    let wide = size.width >= 700 && size.width > size.height && size.height >= 480 && !textSize.isAccessibilitySize
+  private func tabletPlayer(size: CGSize, windowHeight: CGFloat) -> some View {
+    // The keyboard reduces the scroll viewport without changing the window's layout.
+    let wide = size.width >= 700 && size.width > windowHeight && windowHeight >= 480 && !textSize.isAccessibilitySize
     let gap: CGFloat = wide ? 20 : 12
     let panelWidth: CGFloat = wide ? size.width * 0.42 : 0
     let available = max(1, size.width - 32 - (wide ? panelWidth + gap : 0))
@@ -553,10 +579,15 @@ struct MobilePlayerContent: View {
   }
   private func informationScroll(includingHeader: Bool, includingActions: Bool = true) -> some View {
     ScrollView {
-      information(includingHeader: includingHeader, includingActions: includingActions)
+      LazyVStack(alignment: .leading, spacing: 18) {
+        information(includingHeader: includingHeader, includingActions: includingActions)
+      }
         .padding(UIDevice.current.userInterfaceIdiom == .pad ? 0 : 16)
         .frame(maxWidth: 1280).frame(maxWidth: .infinity)
     }.scrollDismissesKeyboard(.interactively).scrollPosition($visit.scroll)
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > 120
+      } action: { _, scrolled in canScrollToTop = scrolled }
       .accessibilityIdentifier("player-information")
   }
   private var video: some View {
@@ -566,29 +597,27 @@ struct MobilePlayerContent: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("player-viewport")
   }
-  private func information(includingHeader: Bool, includingActions: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 18) {
-      if store.playback.buffering && !store.playback.loading {
-        Label("正在缓冲…", systemImage: "arrow.trianglehead.2.clockwise")
-          .font(.caption).foregroundStyle(.secondary)
+  @ViewBuilder private func information(includingHeader: Bool, includingActions: Bool) -> some View {
+    if store.playback.buffering && !store.playback.loading {
+      Label("正在缓冲…", systemImage: "arrow.trianglehead.2.clockwise")
+        .font(.caption).foregroundStyle(.secondary)
+    }
+    if let error = store.playback.error {
+      MobileError(text: error) { store.playback.retry(api: store.api) }
+    }
+    if let detail = displayedDetail {
+      if includingHeader { metadata(detail) }
+      if includingActions { playbackInformation(detail) }
+      Picker("内容", selection: $visit.section) {
+        Text("简介").tag(0)
+        Text(commentTitle(detail)).tag(1)
+      }.pickerStyle(.segmented)
+      if visit.section == 1 && detail.aid > 0 {
+        MobileComments(store: store, aid: detail.aid, model: visit.comments)
+      } else {
+        description(detail)
       }
-      if let error = store.playback.error {
-        MobileError(text: error) { store.playback.retry(api: store.api) }
-      }
-      if let detail = displayedDetail {
-        if includingHeader { metadata(detail) }
-        if includingActions { playbackInformation(detail) }
-        Picker("内容", selection: $visit.section) {
-          Text("简介").tag(0)
-          Text(commentTitle(detail)).tag(1)
-        }.pickerStyle(.segmented)
-        if visit.section == 1 && detail.aid > 0 {
-          MobileComments(store: store, aid: detail.aid, model: visit.comments)
-        } else {
-          description(detail)
-        }
-      }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+    }
   }
   private func playbackInformation(_ detail: Detail) -> some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -612,16 +641,14 @@ struct MobilePlayerContent: View {
         ViewThatFits(in: .horizontal) {
           HStack {
             MobileProfileLink(store: store, mid: detail.ownerID) {
-              Label(detail.video.author, systemImage: "person.crop.circle")
-                .accessibilityIdentifier("player-author")
+              uploaderLabel(detail)
             }
             Spacer()
             Text(detail.video.bvid).font(.caption).foregroundStyle(.secondary)
           }
           VStack(alignment: .leading, spacing: 8) {
             MobileProfileLink(store: store, mid: detail.ownerID) {
-              Label(detail.video.author, systemImage: "person.crop.circle")
-                .accessibilityIdentifier("player-author")
+              uploaderLabel(detail)
             }
             Text(detail.video.bvid).font(.caption).foregroundStyle(.secondary)
           }
@@ -631,6 +658,12 @@ struct MobilePlayerContent: View {
             .secondary)
         }
     }
+  }
+  private func uploaderLabel(_ detail: Detail) -> some View {
+    HStack(spacing: 8) {
+      MobileAvatar(url: detail.ownerFace).frame(width: 28, height: 28)
+      Text(detail.video.author)
+    }.accessibilityIdentifier("player-author")
   }
   private func commentTitle(_ detail: Detail) -> String {
     let count = visit.comments.hasLoadedCount ? visit.comments.count : detail.counts.replies
@@ -680,7 +713,7 @@ struct MobilePlayerContent: View {
         TextField(
           "发一条弹幕",
           text: Binding(get: { store.danmaku.message }, set: { store.danmaku.message = $0 })
-        ).textFieldStyle(.roundedBorder).accessibilityIdentifier("danmaku-input")
+        ).mobileComposerField().accessibilityIdentifier("danmaku-input")
         Button("发送") {
           if store.account == nil {
             store.login()
@@ -690,7 +723,7 @@ struct MobilePlayerContent: View {
                 aid: detail.aid, api: store.api, player: store.playback.player)
             }
           }
-        }.disabled(
+        }.buttonStyle(.appGlassProminent).disabled(
           store.danmaku.sending
             || store.danmaku.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || store.danmaku.message.count > 100)

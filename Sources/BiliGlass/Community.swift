@@ -234,7 +234,7 @@ extension API {
   var resourceType = 1
   var sort = UserDefaults.standard.object(forKey: "commentSort") as? Int ?? 1
   var page = 1
-  var hasMore = true
+  private(set) var hasMore = false
   var draft = ""
   var attachments: [URL] = []
   var replyingTo: Reply?
@@ -279,7 +279,7 @@ extension API {
       childErrors = [:]
       nextOffset = nil
       liking = []
-      hasMore = true
+      hasMore = false
     }
     let token = identity
     let listToken = listIdentity
@@ -535,7 +535,7 @@ extension API {
     count = 0
     hasLoadedCount = false
     page = 1
-    hasMore = true
+    hasMore = false
     childErrors = [:]
     childHasMore = [:]
     nextOffset = nil

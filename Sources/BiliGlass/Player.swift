@@ -47,10 +47,12 @@ struct PlaybackResume {
   var renderedFrame = false
   var buffering = false
   var positionSeconds = 0.0
+  private(set) var seekTargetSeconds: Double?
   var durationSeconds = 0.0
   var isPlaying = false
   private var lastControlTime = -1.0
   private var lastSavedTime = -1.0
+  private var seekRequest: UUID?
   var failureCode = ""
   private(set) var routeDiagnostics: [String: String] = [:]
   private(set) var startupMilliseconds: [String: Int] = [:]
@@ -94,7 +96,24 @@ struct PlaybackResume {
   }
   func seek(to seconds: Double) {
     guard seconds.isFinite, seconds >= 0 else { return }
-    player.seek(to: CMTime(seconds: min(seconds, max(0, durationSeconds)), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    let target = min(seconds, max(0, durationSeconds))
+    let request = UUID()
+    seekRequest = request
+    seekTargetSeconds = target
+    player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+      Task { @MainActor in
+        guard let self, self.seekRequest == request else { return }
+        if finished {
+          let landed = self.player.currentTime().seconds
+          if landed.isFinite {
+            self.lastControlTime = landed
+            self.positionSeconds = max(0, landed)
+          }
+        }
+        self.seekRequest = nil
+        self.seekTargetSeconds = nil
+      }
+    }
   }
   func focusPlayer() {
     #if os(macOS)
@@ -784,6 +803,8 @@ struct PlaybackResume {
     buffering = false
     failureCode = ""
     generation = UUID()
+    seekRequest = nil
+    seekTargetSeconds = nil
     pendingResume = nil
     requestedQuality = nil
     lastControlTime = -1; lastSavedTime = -1; positionSeconds = 0; durationSeconds = 0; isPlaying = false
