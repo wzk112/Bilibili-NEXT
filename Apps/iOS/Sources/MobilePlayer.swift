@@ -29,6 +29,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
   var pip: MobilePiPSession? = nil
   var fullscreen = false
   var onSwipeDown: (() -> Void)? = nil
+  var onSwipeUp: (() -> Void)? = nil
   var onSingleTap: (() -> Void)? = nil
   var onSeekPreview: ((Double?) -> Void)? = nil
   @AppStorage("danmakuEnabled") private var enabled = true
@@ -64,10 +65,13 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
       context.coordinator.observeVolume()
     }
     context.coordinator.onSwipeDown = onSwipeDown
+    context.coordinator.onSwipeUp = onSwipeUp
     context.coordinator.onSingleTap = onSingleTap
     context.coordinator.onSeekPreview = onSeekPreview
     context.coordinator.fullscreen = fullscreen
-    surface.accessibilityHint = "双击播放或暂停，横向拖动调整进度，全屏左侧滑动调亮度、右侧调音量，中间下滑返回，长按临时加速"
+    surface.accessibilityHint = fullscreen
+      ? "中间下滑退出全屏，左侧滑动调亮度、右侧调音量，双击播放或暂停，横向拖动调整进度，长按临时加速"
+      : "上滑进入全屏，下滑收起，双击播放或暂停，横向拖动调整进度，长按临时加速"
     surface.accessibilityIdentifier = "video-player"
     context.coordinator.ready = surface.videoLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak store] _, change in
       let rendered = change.newValue ?? false
@@ -131,6 +135,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIViewController, context: Context) {
     context.coordinator.picture?.canStartPictureInPictureAutomaticallyFromInline = automaticPiP
     context.coordinator.onSwipeDown = onSwipeDown
+    context.coordinator.onSwipeUp = onSwipeUp
     context.coordinator.onSingleTap = onSingleTap
     context.coordinator.onSeekPreview = onSeekPreview
     context.coordinator.fullscreen = fullscreen
@@ -148,6 +153,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     coordinator.onSeekPreview = nil
     coordinator.cancelPan()
     coordinator.onSwipeDown = nil
+    coordinator.onSwipeUp = nil
     coordinator.store.playback.endTemporarySpeed()
     if coordinator.picture?.isPictureInPictureActive != true {
       (controller.view as? VideoLayerView)?.videoLayer.player = nil
@@ -191,6 +197,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
       return label
     }()
     var onSwipeDown: (() -> Void)?
+    var onSwipeUp: (() -> Void)?
     var onSingleTap: (() -> Void)?
     var onSeekPreview: ((Double?) -> Void)?
     var fullscreen = false
@@ -309,7 +316,9 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
           store.playback.seek(to: seekTarget)
         } else if panAxis == .vertical && adjustment == nil {
           let travel = gesture.translation(in: view)
-          if travel.y > 72 && travel.y > abs(travel.x) * 1.3 { onSwipeDown?() }
+          guard abs(travel.y) > abs(travel.x) * 1.3 else { return }
+          if travel.y > 72 { onSwipeDown?() }
+          if !fullscreen && travel.y < -min(72, view.bounds.height * 0.3) { onSwipeUp?() }
         }
       case .cancelled, .failed: cancelPan()
       default: break
@@ -333,8 +342,8 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
       // Leave the leading edge to the page's back gesture.
       if !fullscreen && pan.location(in: view).x < 24 && velocity.x > 0 { return false }
       if abs(velocity.x) > abs(velocity.y) * 1.3 { return canSeek }
-      if fullscreen && abs(velocity.y) > abs(velocity.x) * 1.3 { return true }
-      return velocity.y > abs(velocity.x) * 1.3 && onSwipeDown != nil
+      guard abs(velocity.y) > abs(velocity.x) * 1.3 else { return false }
+      return fullscreen || (velocity.y > 0 ? onSwipeDown != nil : onSwipeUp != nil)
     }
     init(store: Store) { self.store = store }
     @objc func holdSpeed(_ gesture: UILongPressGestureRecognizer) {
@@ -445,43 +454,47 @@ struct MobilePlayerContent: View {
     store.playerNavigation.active == visit.id || store.playerNavigation.root == nil
   }
   private var displayedDetail: Detail? { active ? store.playback.detail : visit.detail }
+  private var rootVisit: Bool {
+    store.playerNavigation.root == nil || store.playerNavigation.root?.id == visit.id
+  }
+  // On an unfolded landscape phone, put the controls beside the title so the
+  // system bar doesn't reserve a row above both columns. Keep native back navigation on pushed pages.
+  private var inlineNavigation: Bool {
+    !columns && rootVisit && !textSize.isAccessibilitySize
+      && playerWindowSize.width > playerWindowSize.height
+      && AdaptiveNavigationLayout.isExpandedWindow(playerWindowSize)
+  }
+  private var collapseButton: some View {
+    Button { store.returnFromPlayer() } label: { Image(systemName: "chevron.down") }
+      .accessibilityLabel("收起播放器").accessibilityIdentifier("return-from-player")
+  }
+  private var detailsButton: some View {
+    Button { details = true } label: { Image(systemName: "waveform.path.ecg") }
+      .accessibilityLabel("播放详情")
+  }
+  private var scrollToTopButton: some View {
+    Button {
+      withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+        visit.scroll.scrollTo(edge: .top)
+      }
+    } label: { Image(systemName: "arrow.up") }
+      .accessibilityLabel("回到顶部").accessibilityIdentifier("player-scroll-to-top")
+  }
   var body: some View {
     Group {
       playerLayout
         .navigationTitle("正在播放").navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(inlineNavigation ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-          if store.playerNavigation.root?.id == visit.id || store.playerNavigation.root == nil {
-            ToolbarItem(placement: .topBarLeading) {
-              Button {
-                store.returnFromPlayer()
-              } label: {
-                Image(systemName: "chevron.down")
-              }.accessibilityLabel("收起播放器").accessibilityIdentifier("return-from-player")
+          if !inlineNavigation {
+            if rootVisit {
+              ToolbarItem(placement: .topBarLeading) { collapseButton }
             }
-          }
-          ToolbarItemGroup(placement: .topBarTrailing) {
-            if canScrollToTop {
-              Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                  visit.scroll.scrollTo(edge: .top)
-                }
-              } label: {
-                Image(systemName: "arrow.up")
-              }.accessibilityLabel("回到顶部").accessibilityIdentifier("player-scroll-to-top")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              if canScrollToTop { scrollToTopButton }
+              if !rootVisit { collapseButton }
+              detailsButton
             }
-            if store.playerNavigation.root?.id != visit.id && store.playerNavigation.root != nil {
-              Button {
-                store.returnFromPlayer()
-              } label: {
-                Image(systemName: "chevron.down")
-              }
-              .accessibilityLabel("收起播放器").accessibilityIdentifier("return-from-player")
-            }
-            Button {
-              details = true
-            } label: {
-              Image(systemName: "waveform.path.ecg")
-            }.accessibilityLabel("播放详情")
           }
         }
         .task(id: store.playback.detail?.aid) {
@@ -561,7 +574,7 @@ struct MobilePlayerContent: View {
   private var playerLayout: some View {
     GeometryReader { geometry in
       let window = playerWindowSize == .zero ? geometry.size : playerWindowSize
-      if UIDevice.current.userInterfaceIdiom == .pad || (window.width >= 700 && window.height >= 480) {
+      if UIDevice.current.userInterfaceIdiom == .pad || AdaptiveNavigationLayout.isExpandedWindow(window) {
         tabletPlayer(size: geometry.size, windowHeight: window.height)
       } else {
         VStack(spacing: 0) {
@@ -581,9 +594,10 @@ struct MobilePlayerContent: View {
   private func tabletPlayer(size: CGSize, windowHeight: CGFloat) -> some View {
     // The keyboard reduces the scroll viewport without changing the window's layout.
     let wide = size.width >= 700 && size.width > windowHeight && windowHeight >= 480 && !textSize.isAccessibilitySize
-    let gap: CGFloat = wide ? 20 : 12
+    let gap: CGFloat = wide ? 16 : 10
+    let sideInset: CGFloat = columns ? 16 : 12
     let panelWidth: CGFloat = wide ? size.width * 0.42 : 0
-    let available = max(1, size.width - 32 - (wide ? panelWidth + gap : 0))
+    let available = max(1, size.width - sideInset * 2 - (wide ? panelWidth + gap : 0))
     let aspect = tabletVideoAspect
     let portraitVideo = aspect < 1
     let maxHeight = max(120, size.height * (wide ? 0.64 : textSize.isAccessibilitySize ? 0.35 : 0.52))
@@ -593,8 +607,20 @@ struct MobilePlayerContent: View {
     let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: gap))
       : AnyLayout(VStackLayout(spacing: gap))
     return layout {
-      VStack(alignment: .leading, spacing: 12) {
-        if !textSize.isAccessibilitySize, let detail = displayedDetail { metadata(detail) }
+      VStack(alignment: .leading, spacing: 8) {
+        if inlineNavigation {
+          HStack(alignment: .top, spacing: 10) {
+            collapseButton.buttonStyle(.appGlassButton).buttonBorderShape(.circle).controlSize(.large)
+            if let detail = displayedDetail { metadata(detail) }
+            else { Spacer() }
+            HStack(spacing: 6) {
+              if canScrollToTop { scrollToTopButton }
+              detailsButton
+            }.buttonStyle(.appGlassButton).buttonBorderShape(.circle).controlSize(.large)
+          }
+        } else if !textSize.isAccessibilitySize, let detail = displayedDetail {
+          metadata(detail)
+        }
         video(fittedWidth: portraitVideo ? videoWidth : nil)
           .frame(width: playerWidth, height: videoWidth / aspect)
           .frame(maxWidth: .infinity)
@@ -604,9 +630,10 @@ struct MobilePlayerContent: View {
             .accessibilityIdentifier("tablet-player-actions")
         }
       }.frame(maxWidth: .infinity, alignment: .topLeading)
-      informationScroll(includingHeader: textSize.isAccessibilitySize, includingActions: !wide)
+      informationScroll(includingHeader: textSize.isAccessibilitySize, includingActions: !wide, inset: 0)
         .frame(width: wide ? panelWidth : nil)
-    }.padding(16)
+    }.padding(.horizontal, sideInset)
+      .padding(.vertical, 6)
       .background(.background)
       .onChange(of: wide, initial: true) { _, expanded in
         if expanded && !openedTabletComments { visit.section = 1; openedTabletComments = true }
@@ -619,12 +646,12 @@ struct MobilePlayerContent: View {
     guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return 16 / 9 }
     return size.width / size.height
   }
-  private func informationScroll(includingHeader: Bool, includingActions: Bool = true) -> some View {
+  private func informationScroll(includingHeader: Bool, includingActions: Bool = true, inset: CGFloat = 16) -> some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 18) {
         information(includingHeader: includingHeader, includingActions: includingActions)
       }
-        .padding(UIDevice.current.userInterfaceIdiom == .pad ? 0 : 16)
+        .padding(inset)
         .frame(maxWidth: 1280).frame(maxWidth: .infinity)
     }.scrollDismissesKeyboard(.interactively).scrollPosition($visit.scroll)
       .onScrollGeometryChange(for: Bool.self) { geometry in

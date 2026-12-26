@@ -554,70 +554,76 @@ struct MobileHome: View {
     let title = tab == 0 ? "推荐" : tab == 1 ? "热门" : "分区"
     let feed = store.homeFeeds.model(for: "\(tab):\(tab == 2 ? region : 0):\(store.account?.mid ?? 0)")
     VStack(spacing: 0) {
-      if destination != nil {
-        HStack(spacing: 8) {
-          Text(title).font(.title.bold())
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("tablet-page-heading")
-          Spacer()
-          layoutMenu
-          refreshButton(feed, tab: tab, region: region)
-        }.padding(.horizontal, 16).padding(.top, 12)
-      } else {
-        VStack(spacing: 4) {
-          HStack(spacing: 4) {
-            if navigation.preferences.allows(.profile) {
-              NavigationLink {
-                MobileAccount(store: store)
-              } label: {
-                MobileAvatar(url: store.account?.face ?? "").frame(width: 34, height: 34)
-                  .frame(width: 44, height: 44).contentShape(.rect)
-              }.buttonStyle(.plain).accessibilityLabel("个人中心").accessibilityIdentifier("home-account")
-            }
-            NavigationLink {
-              MobileSearch(store: store)
-            } label: {
-              Label("搜索视频、用户或 BV 号", systemImage: "magnifyingglass")
-                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                .padding(.horizontal, 14).appGlassEffect(glass.surface, in: .capsule)
-                .frame(minHeight: 44).contentShape(.rect)
-            }.buttonStyle(.plain).accessibilityLabel("搜索").accessibilityIdentifier("home-search")
-            if store.isPlaybackOpen && !store.showPlayer {
-              Button { store.showPlayer = true } label: {
-                Image(systemName: "play.rectangle.fill").frame(width: 44, height: 44)
-              }.accessibilityLabel("返回正在播放").accessibilityIdentifier("home-resume-player")
-            } else if navigation.preferences.allows(.history) {
-              NavigationLink {
-                MobileHistory(store: store)
-              } label: {
-                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
-              }.accessibilityLabel("观看记录").accessibilityIdentifier("home-history")
-            }
-            refreshButton(feed, tab: tab, region: region)
-          }.buttonStyle(.plain)
-          HStack(spacing: 4) {
-            channels
+      VStack(spacing: 0) {
+        if destination != nil {
+          HStack(spacing: 8) {
+            Text(title).font(.title.bold())
+              .accessibilityAddTraits(.isHeader).accessibilityIdentifier("tablet-page-heading")
+            Spacer()
             layoutMenu
-          }
-        }.frame(maxWidth: 740).padding(.horizontal, 12).padding(.top, 4).frame(maxWidth: .infinity)
-          .background {
-            LinearGradient(colors: [biliPink.opacity(0.09), .clear], startPoint: .top, endPoint: .bottom)
-              .ignoresSafeArea(edges: .top)
-          }
+            refreshButton(feed, tab: tab, region: region)
+          }.padding(.horizontal, 16).padding(.top, 12)
+        } else {
+          VStack(spacing: 4) {
+            HStack(spacing: 4) {
+              if navigation.preferences.allows(.profile) {
+                NavigationLink {
+                  MobileAccount(store: store)
+                } label: {
+                  MobileAvatar(url: store.account?.face ?? "").frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityLabel("个人中心").accessibilityIdentifier("home-account")
+              }
+              NavigationLink {
+                MobileSearch(store: store)
+              } label: {
+                Label("搜索视频、用户或 BV 号", systemImage: "magnifyingglass")
+                  .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                  .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                  .padding(.horizontal, 14).appGlassEffect(glass.surface, in: .capsule)
+                  .frame(minHeight: 44).contentShape(.rect)
+              }.buttonStyle(.plain).accessibilityLabel("搜索").accessibilityIdentifier("home-search")
+              if store.isPlaybackOpen && !store.showPlayer {
+                Button { store.showPlayer = true } label: {
+                  Image(systemName: "play.rectangle.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("返回正在播放").accessibilityIdentifier("home-resume-player")
+              } else if navigation.preferences.allows(.history) {
+                NavigationLink {
+                  MobileHistory(store: store)
+                } label: {
+                  Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
+                }.accessibilityLabel("观看记录").accessibilityIdentifier("home-history")
+              }
+              refreshButton(feed, tab: tab, region: region)
+            }.buttonStyle(.plain)
+            HStack(spacing: 4) {
+              channels
+              layoutMenu
+            }
+          }.frame(maxWidth: 740).padding(.horizontal, 12).padding(.top, 4).frame(maxWidth: .infinity)
+            .background {
+              LinearGradient(colors: [biliPink.opacity(0.09), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+            }
+        }
+        if tab == 2 {
+          Picker("分区", selection: $store.homeRegion) { ForEach(VideoRegion.all) { Text($0.title).tag($0.id) } }
+            .pickerStyle(.menu).padding(.horizontal)
+        }
       }
-      if tab == 2 {
-        Picker("分区", selection: $store.homeRegion) { ForEach(VideoRegion.all) { Text($0.title).tag($0.id) } }
-          .pickerStyle(.menu).padding(.horizontal)
-      }
+      .background(.regularMaterial, ignoresSafeAreaEdges: .top)
+      .zIndex(1)
+      // Let cards draw behind the glass without extending their touch targets into the header.
       ZStack {
         MobileVideoList(
-          title: tab == 0 ? "推荐" : tab == 1 ? "热门" : "分区", store: store,
+          title: title, store: store,
           model: feed,
           refreshOnReturn: tab == 0, showsNavigationTitle: false
         ) { page in
           try await homeVideos(page: page, tab: tab, region: region)
         }.id("\(tab):\(region):\(store.account?.mid ?? 0)").interfaceTransition()
-      }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollClipDisabled()
         .interfaceAnimation(tab).interfaceAnimation(region)
     }.navigationTitle(destination == nil ? "Bilibili NEXT" : title)
     .navigationBarTitleDisplayMode(.inline)

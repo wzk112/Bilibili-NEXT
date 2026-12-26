@@ -370,4 +370,9 @@ enum AdaptiveNavigationLayout {
   static func usesColumns(width: CGFloat, height: CGFloat, isTablet: Bool) -> Bool {
     isTablet
   }
+
+  /// An unfolded phone can rotate without leaving the split player or forcing fullscreen.
+  static func isExpandedWindow(_ size: CGSize) -> Bool {
+    min(size.width, size.height) >= 480 && max(size.width, size.height) >= 700
+  }
 }

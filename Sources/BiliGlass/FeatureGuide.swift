@@ -55,9 +55,9 @@ struct GuidePage: Identifiable {
 }
 
 enum GuideContent {
-  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.16"
+  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.17"
   // Increment only when guide content changes, not on every build.
-  static let revision = "2026-12-27-release-1.1.16"
+  static let revision = "2026-12-27-release-1.1.17"
   static let tutorial: [GuidePage] = [
     .init(id: "account", title: "登录与账号", location: "左下角个人中心 → 账户信息", symbol: "person.crop.circle", paragraphs: [
       "点击“登录”，用哔哩哔哩 App 扫描二维码，并在手机上确认。同一次扫码会完成浏览与互动所需的登录，凭证保存在本机钥匙串。",
@@ -113,6 +113,11 @@ enum GuideContent {
       "使用指南和更新说明会在首次安装或对应版本首次打开时展示一次。之后可从“帮助”菜单或“设置 → 关于”重新打开。"], settingsTab: 0)
   ]
   static let currentUpdates: [GuidePage] = [
+    .init(id: "update-1117-mobile-player", title: "Duo 与 iPad 播放布局和全屏手势", location: "macOS 1.1.17 / iOS 0.1.14", symbol: "rectangle.expand.vertical", paragraphs: [
+      "在手机或平板的视频画面上滑即可全屏。在全屏画面中间下滑退出，左右两侧仍可调节亮度和音量。",
+      "Duo 展开横屏和 iPad 播放页减少了上下留白。iPad 窄窗口点放大镜即可搜索。",
+      "推荐页可以滚到迷你播放器背后。滚到底时，最后一排视频和“加载更多”能完整露出。",
+      "Mac 同步更新了这份说明，播放操作保持不变。"]),
     .init(id: "update-1116-playback", title: "修复部分视频黑屏", location: "macOS 1.1.16 / iOS 0.1.13", symbol: "play.rectangle", paragraphs: [
       "部分视频能看到标题和评论，播放器却提示“没有可用的音频播放源”。新版已能识别这些视频使用的音视频线路。",
       "重新打开之前播放失败的视频即可，无需清缓存或重新登录。"]),

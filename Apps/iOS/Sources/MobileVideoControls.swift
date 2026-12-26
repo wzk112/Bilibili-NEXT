@@ -128,7 +128,7 @@ struct MobileVideoPlayer: View {
   @State private var orientation = MobilePlayerOrientation()
   private var expandedPhoneWindow: Bool {
     guard let size = orientation.window?.bounds.size else { return false }
-    return size.width >= 700 && size.height >= 480
+    return AdaptiveNavigationLayout.isExpandedWindow(size)
   }
   var body: some View {
     ZStack {
@@ -171,7 +171,7 @@ struct MobileVideoPlayer: View {
       guard UIDevice.current.userInterfaceIdiom == .phone, !columns, !expandedPhoneWindow, !checkedInitialOrientation else { return }
       checkedInitialOrientation = true
       do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-      if onScreen && store.showPlayer && !fullscreen && !enteringFullscreen && !suppressAutomaticFullscreen
+      if onScreen && store.showPlayer && !expandedPhoneWindow && !fullscreen && !enteringFullscreen && !suppressAutomaticFullscreen
         && orientation.interfaceOrientation.isLandscape {
         automaticFullscreen = true
         fullscreen = true
@@ -271,7 +271,8 @@ struct MobileVideoSurface: View {
     ZStack {
       MobileNativePlayer(store: store, pip: pip, fullscreen: fullscreen, onSwipeDown: {
         if fullscreen { toggleFullscreen() } else { store.returnFromPlayer() }
-      }, onSingleTap: toggleControls, onSeekPreview: { gesturePosition = $0 })
+      }, onSwipeUp: fullscreen ? nil : toggleFullscreen,
+        onSingleTap: toggleControls, onSeekPreview: { gesturePosition = $0 })
         .frame(width: fittedWidth)
         .ignoresSafeArea(edges: fullscreen ? .all : [])
 
@@ -320,6 +321,7 @@ struct MobileVideoSurface: View {
               Button("画中画") { pip.toggle() }.disabled(pip.controller?.isPictureInPicturePossible != true)
             } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("播放器设置")
           }.frame(minHeight: 44).padding(.horizontal, 12)
+            .simultaneousGesture(TapGesture().onEnded { wakeControls() })
           Spacer(minLength: 0)
           if fullscreen {
             HStack {
@@ -346,13 +348,13 @@ struct MobileVideoSurface: View {
             }.accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
               .accessibilityIdentifier("player-fullscreen-toggle")
           }.frame(minHeight: 44).padding(.horizontal, 12)
+            .simultaneousGesture(TapGesture().onEnded { wakeControls() })
         }.padding(.horizontal, fullscreen ? 16 : 0).padding(.vertical, fullscreen ? 8 : 0)
           // Keep transport controls usable in narrow windows at accessibility text sizes.
           .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           .font(.subheadline.weight(.medium)).buttonStyle(.plain).foregroundStyle(.white).tint(.white)
+      // Keep menus mounted, but leave the space between the two rows to the video gestures.
       }.opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
-        // Leave native menu anchors mounted while their menu is open.
-        .simultaneousGesture(TapGesture().onEnded { wakeControls() })
       if store.playback.loading || store.playback.buffering {
         ProgressView(store.playback.loading ? store.playback.loadingMessage : "正在缓冲…")
           .font(.caption).tint(.white).foregroundStyle(.white).allowsHitTesting(false)

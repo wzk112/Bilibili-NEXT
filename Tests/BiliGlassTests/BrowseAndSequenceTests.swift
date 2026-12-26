@@ -71,6 +71,14 @@ struct PlaybackSequenceTests {
     #expect(!AdaptiveNavigationLayout.usesColumns(width: 951, height: 669, isTablet: false))
     #expect(AdaptiveNavigationLayout.usesColumns(width: 500, height: 700, isTablet: true))
   }
+  @Test func expandedPlayerKeepsExplicitFullscreenInBothOrientations() {
+    for size in [CGSize(width: 466, height: 678), CGSize(width: 932, height: 430)] {
+      #expect(!AdaptiveNavigationLayout.isExpandedWindow(size))
+      #expect(!AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: size.height, height: size.width)))
+    }
+    #expect(AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: 669, height: 951)))
+    #expect(AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: 951, height: 669)))
+  }
   @Test func defaultsAndHiddenStartupFallback() throws {
     let name = "browse-preferences-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
