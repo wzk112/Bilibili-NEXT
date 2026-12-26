@@ -8,7 +8,7 @@
 
 ## 下载 IPA 自行签名
 
-1. 下载 `Bilibili-NEXT-0.1.12-iOS-self-sign.ipa`。文件名中的 `self-sign` 表示需要自行签名，不能直接点击安装。包内只有不含个人证书的临时签名结构，不是有效的设备安装签名。
+1. 下载 [Bilibili-NEXT-0.1.12-iOS-self-sign.ipa](https://github.com/wzk112/Bilibili-NEXT/releases/download/v1.1.15/Bilibili-NEXT-0.1.12-iOS-self-sign.ipa)。包内只有不含个人证书的临时签名结构，需要自行签名后安装。
 2. 使用自己的 Apple Account / 开发者证书，以及与设备和 Bundle ID 匹配的描述文件，在所选签名工具中完成签名并安装。发布包不包含作者的证书、描述文件或账号数据。
 3. 如果使用开发签名，按设备提示启用开发者模式、信任开发者。签名的有效期、设备限制、续签与安装方式取决于自己的账号及所用工具。
 4. 打开应用，用哔哩哔哩 App 扫码并确认登录。保存二维码后切换到官方 App 扫码，返回时会继续查询同一个二维码。升级后如果提示缺少客户端互动授权，重新扫码一次即可；取消扫码保留现有登录。
@@ -20,7 +20,7 @@
 ## 提示“IPA 不完整”或无法安装
 
 - 从 Release 的 **Assets** 下载 `.ipa`，不要下载源码 ZIP、网页或尚未完成的下载文件，也不要只修改它们的后缀名。
-- 核对同一 Release 的 `Bilibili-NEXT-1.1.11-SHA256SUMS.txt`。Mac 可执行 `shasum -a 256 文件名.ipa`；Windows PowerShell 可执行 `Get-FileHash 文件名.ipa -Algorithm SHA256`。不一致时重新下载。
+- 签名前，打开[同一版本的 SHA-256 校验清单](https://github.com/wzk112/Bilibili-NEXT/releases/download/v1.1.15/Bilibili-NEXT-1.1.15-SHA256SUMS.txt)，找到文件名以 `.ipa` 结尾的那一行。Mac 可执行 `shasum -a 256 文件名.ipa`，Windows PowerShell 可执行 `Get-FileHash 文件名.ipa -Algorithm SHA256`。将命令中的文件名换成实际下载的文件名，校验值不一致时重新下载。
 - 校验一致后仍报错，请提供签名工具名称与版本、iOS 版本、失败阶段（导入、签名或安装）和完整错误截图。不要提供 Apple Account 密码、私钥、证书密码或描述文件。
 - “无法验证完整性”也可能发生在签名或安装阶段；仅凭这句提示不能判断 ZIP 是否损坏。核实自己的证书、描述文件、设备及 Bundle ID 是否匹配，避免删除旧应用后丢失数据。
 

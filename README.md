@@ -8,7 +8,7 @@ macOS 新手指南和更新说明可从“帮助”菜单或“设置 → 关于
 
 源码支持 macOS 15+、iOS / iPadOS 26+（macOS 26 使用 Liquid Glass） 的非官方哔哩哔哩客户端，主要使用 SwiftUI、Liquid Glass 和 AVPlayer。本次双端版本为 macOS 1.1.15（build 27，Apple silicon）与 iOS / iPadOS 0.1.12 开发预览（build 18，需要自签的 IPA）。安装文件以 [v1.1.15 发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.15) 的 Assets 为准。
 
-从 [GitHub Releases](https://github.com/wzk112/Bilibili-NEXT/releases/latest) 下载 Apple silicon 发布包，解压后将 `Bilibili NEXT.app` 放入应用程序目录。扫码登录后，登录信息保存在 macOS 钥匙串。开发构建使用本机已有的 Apple Development 签名；从早期临时签名版本迁移时，系统可能要求重新授权一次。
+Mac 首次安装可从 [GitHub Releases](https://github.com/wzk112/Bilibili-NEXT/releases/latest) 下载 arm64 DMG，打开后将 `Bilibili NEXT.app` 拖入“应用程序”。已安装的用户可在“设置 → 关于”检查更新或开启自动更新。扫码登录后，登录信息保存在 macOS 钥匙串。从早期临时签名版本迁移到 Apple Development 签名版本时，系统可能要求重新授权一次。
 
 当前发布包未进行 Developer ID 公证，其他 Mac 的系统信任流程尚未验证；也可以下载源码自行构建。
 
@@ -70,7 +70,7 @@ macOS 功能：31 个视频主分区；播放页相关推荐、标签、合集�
 
 - 搜索关键词、BV 号或视频链接；支持推荐、热门、关注视频动态。
 - 播放页可切换分集、清晰度和速度。移动指针可显示画面上的播放控件；窄窗口将弹幕开关、弹幕设置、清晰度和速度移至“稍后再看”旁，保留足够宽的进度条。宽窗口和全屏将这些选项放在画面内。单击画面播放或暂停，双击画面或按 F / ⌃⌘F 切换全屏，Esc 退出。右键画面可打开播放详情。播放器区域的鼠标滚轮交给页面滚动。
-- 播放时切换页面，右下角出现 Liquid Glass 迷你播放器，视频继续播放。可暂停/继续、返回播放页或关闭；返回保留当前进度，关闭才停止播放。
+- 播放时切换页面，默认在右下角显示迷你播放器，可暂停、继续、返回播放页或关闭。关闭“切换页面时显示小窗”后，返回列表默认停止播放。想继续听声音，可开启“不显示小窗时继续播放音频”。
 - 空格暂停/继续，左右方向键单击跳转 5 秒，按住右方向键临时加速，松开恢复原速；支持快速播放的本地媒体使用 3×，在线 HLS 使用 2× 并明确提示，避免系统退化为关键帧快进而卡住音画。↑ / ↓ 调整音量，M 静音，D 切换弹幕，[ / ] 或 < / > 调整倍速，反斜杠恢复 1×；输入文字时不接管这些按键。
 - Mac 全屏播放时，控件闲置隐藏后同时隐藏指针，移动鼠标、使用快捷键、暂停、退出全屏或切走应用后恢复指针。视频播放期间申请防闲置屏保/显示器休眠活动，暂停或停止即释放。
 - 播放页显示视频发布时间。标题与发布者同一行，长标题可横向滚动，悬停时自动展示后续内容；“稍后再看”在宽窗口并入辅助操作区，在窄窗口位于播放选项旁。打开视频后焦点转入播放器，避免搜索框截走快捷键；主动编辑文字时保留输入行为。
@@ -104,7 +104,9 @@ macOS 功能：31 个视频主分区；播放页相关推荐、标签、合集�
 - 返回推荐/热门时复用近期列表；手动刷新保留原内容直到新内容返回。启动复用当前账号的首页快照，再获取新推荐；封面保留有容量上限的解码缓存。
 - 官方验证码和补充官网服务在独立 WebKit 面板中打开；需要用户本人完成。面板复用本应用登录，不读取 Edge 的登录凭据。
 
-新观看进度按约 30 秒限频同步，暂停或离开播放页时提交当前位置；退出进程前保存本机进度，不保证退出时网络请求已完成。旧版本积累的本机记录会合并显示，不批量上传。同步失败时保留本机记录。图片支持 JPEG、PNG、WebP、GIF，单张最大 10 MB。动态与消息发送失败保留草稿；网络结果不确定时应先刷新确认，应用不自动重发。番剧、影视和直播已增加原生入口；网页完整直播间与创作中心等补充服务仍使用官网。
+开启账号进度同步后，播放中同一分 P 的常规上报至少间隔 15 秒，暂停或离开播放页时会提交当前位置。其他设备看到新进度的时间取决于网络和服务端。退出前会保存本机进度，网络请求可能尚未完成。旧版本积累的本机记录会合并显示，不批量上传。同步失败时保留本机记录。
+
+图片支持 JPEG、PNG、WebP、GIF，单张最大 10 MB。动态与消息发送失败保留草稿，网络结果不确定时应先刷新确认，应用不自动重发。番剧、影视和直播已增加原生入口，网页完整直播间与创作中心等补充服务仍使用官网。
 
 ## 构建
 
@@ -130,13 +132,13 @@ Scripts/build-app.sh
 
 项目代码采用 [MIT License](LICENSE)。内含 BiliKit-Mac 的 MIT 播放组件，保留原作者许可；下载恢复参考 Bilibili-thread-ripper，另参考 IINA、BAS 和社区 API 文档。完整来源、版本与本地改动见 [THIRD_PARTY.md](THIRD_PARTY.md)。本项目与哔哩哔哩官方无隶属关系，媒体和商标归各自权利人所有。
 
-两端采用统一的扁平化 SVG 图标，[矢量源文件与资源生成方法](Assets/ICON.md) 随源码提供。具体测试和未覆盖功能见 [QA.md](QA.md)，版本说明见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
+两端采用统一的扁平化 SVG 图标，[矢量源文件与资源生成方法](Assets/ICON.md) 随源码提供。查看[本次反馈与测试记录](docs/feedback/2026-12-27-fixes.md)、[更新日志](CHANGELOG.md)和[早期版本说明](RELEASE_NOTES.md)。
 
 ## iOS 开发预览与 IPA 安装
 
 <img src="Assets/Bilibili-NEXT-iOS.svg" width="112" alt="Bilibili NEXT iOS icon">
 
-本次 IPA 文件为 [v1.1.8 双端发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.8) 的 `Bilibili-NEXT-0.1.7-iOS-self-sign.ipa`，从 Assets 下载。**此 IPA 需要自行签名后安装，不能直接点击安装。** 包内仅含不带个人证书的临时签名结构，方便签名工具识别。使用自己的 Apple Account / 开发者证书和适用的描述文件完成签名；开发签名按系统提示启用开发者模式并信任开发者。签名有效期、设备限制和续签要求由自己的签名方式决定。当前没有 TestFlight / App Store 版本。安装与构建说明见 [IOS_INSTALL.md](IOS_INSTALL.md)。
+请从 [iPhone / iPad 安装指南](IOS_INSTALL.md) 下载对应的 IPA，按指南校验文件后再签名。**首次安装和更新都需要自行签名。** 请使用自己的 Apple Account 或开发者证书和匹配的描述文件，更新时尽量沿用原来的签名身份和 Bundle ID。当前没有 TestFlight 或 App Store 版本。
 
 已有独立的原生 iOS Xcode 工程：[Apps/iOS/BilibiliNEXT.xcodeproj](Apps/iOS/BilibiliNEXT.xcodeproj)。当前实现、真机验证和待迁移功能见 [IOS_STATUS.md](IOS_STATUS.md)；完整目标范围见 [IOS_APP_PLAN.md](IOS_APP_PLAN.md)。
 
@@ -148,4 +150,4 @@ Scripts/build-ios.sh
 IOS_PLATFORM=device DEVELOPMENT_TEAM=YOUR_TEAM IOS_DEVICE_ID=YOUR_UDID Scripts/build-ios.sh
 ```
 
-也可在 Xcode 打开工程，选择 `BilibiliNEXT` Scheme。工程可通过 `python3 Scripts/generate-ios-project.py` 重新生成。两端安装包均需手动下载更新；源码更新不会自动替换已安装的应用。
+也可在 Xcode 打开工程，选择 `BilibiliNEXT` Scheme。工程可通过 `python3 Scripts/generate-ios-project.py` 重新生成。更新源码不会自动替换已安装的应用。
