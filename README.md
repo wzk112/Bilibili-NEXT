@@ -6,11 +6,15 @@ macOS 新手指南和更新说明可从“帮助”菜单或“设置 → 关于
 
 <img src="Assets/Bilibili-NEXT-macOS.svg" width="128" alt="Bilibili NEXT icon">
 
-源码支持 macOS 15+、iOS / iPadOS 26+（macOS 26 使用 Liquid Glass） 的非官方哔哩哔哩客户端，主要使用 SwiftUI、Liquid Glass 和 AVPlayer。本次双端版本为 macOS 1.1.15（build 27，Apple silicon）与 iOS / iPadOS 0.1.12 开发预览（build 18，需要自签的 IPA）。安装文件以 [v1.1.15 发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.15) 的 Assets 为准。
+源码支持 macOS 15+、iOS / iPadOS 26+（macOS 26 使用 Liquid Glass） 的非官方哔哩哔哩客户端，主要使用 SwiftUI、Liquid Glass 和 AVPlayer。本次双端版本为 macOS 1.1.16（build 28，Apple silicon）与 iOS / iPadOS 0.1.13 开发预览（build 19，需要自签的 IPA）。安装文件以 [v1.1.16 发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.16) 的 Assets 为准。
 
 Mac 首次安装可从 [GitHub Releases](https://github.com/wzk112/Bilibili-NEXT/releases/latest) 下载 arm64 DMG，打开后将 `Bilibili NEXT.app` 拖入“应用程序”。已安装的用户可在“设置 → 关于”检查更新或开启自动更新。扫码登录后，登录信息保存在 macOS 钥匙串。从早期临时签名版本迁移到 Apple Development 签名版本时，系统可能要求重新授权一次。
 
 当前发布包未进行 Developer ID 公证，其他 Mac 的系统信任流程尚未验证；也可以下载源码自行构建。
+
+## macOS 1.1.16 / iOS 0.1.13
+
+修复部分视频黑屏并提示“没有可用的音频播放源”或“没有可用的视频播放源”的问题。更新后重新打开视频即可，无需清缓存或重新登录。
 
 ## macOS 1.1.15 / iOS 0.1.12
 
@@ -132,7 +136,7 @@ Scripts/build-app.sh
 
 项目代码采用 [MIT License](LICENSE)。内含 BiliKit-Mac 的 MIT 播放组件，保留原作者许可；下载恢复参考 Bilibili-thread-ripper，另参考 IINA、BAS 和社区 API 文档。完整来源、版本与本地改动见 [THIRD_PARTY.md](THIRD_PARTY.md)。本项目与哔哩哔哩官方无隶属关系，媒体和商标归各自权利人所有。
 
-两端采用统一的扁平化 SVG 图标，[矢量源文件与资源生成方法](Assets/ICON.md) 随源码提供。查看[本次反馈与测试记录](docs/feedback/2026-12-27-fixes.md)、[更新日志](CHANGELOG.md)和[早期版本说明](RELEASE_NOTES.md)。
+两端采用统一的扁平化 SVG 图标，[矢量源文件与资源生成方法](Assets/ICON.md) 随源码提供。查看[1.1.15 反馈与测试记录](docs/feedback/2026-12-27-fixes.md)、[更新日志](CHANGELOG.md)和[早期版本说明](RELEASE_NOTES.md)。
 
 ## iOS 开发预览与 IPA 安装
 

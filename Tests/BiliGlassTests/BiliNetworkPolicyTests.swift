@@ -25,7 +25,7 @@ private final class ProxyPreference: Sendable {
     let exceptions = try #require(settings[key] as? [String])
     #expect(exceptions.contains("localhost"))
     #expect(exceptions.contains("*.private.test"))
-    for host in ["api.bilibili.com", "passport.bilibili.com", "i0.hdslb.com", "upos-sz.bilivideo.com", "a.b.bilivideo.cn"] {
+    for host in ["api.bilibili.com", "passport.bilibili.com", "i0.hdslb.com", "upos-sz.bilivideo.com", "a.b.bilivideo.cn", "node.edge.mountaintoys.cn"] {
       let proxies = CFNetworkCopyProxiesForURL(URL(string: "https://" + host)! as CFURL,
         settings as CFDictionary).takeRetainedValue() as? [[String: Any]]
       #expect(proxies?.first?[kCFProxyTypeKey as String] as? String == kCFProxyTypeNone as String)

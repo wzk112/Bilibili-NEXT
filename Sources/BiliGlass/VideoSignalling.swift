@@ -95,7 +95,7 @@ struct VideoSignalling: Sendable {
     try walk(0, b.count, 0)
     return result
   }
-  static func inspect(_ video: MediaRepresentation, client: HTTPRangeClient = HTTPRangeClient()) async throws -> (
+  static func inspect(_ video: MediaRepresentation, client: HTTPRangeClient = HTTPRangeClient(streamer: BiliMediaTransport())) async throws -> (
     MediaRepresentation, VideoSignalling
   ) {
     let r = video.segmentBase.initialization

@@ -40,6 +40,37 @@ private final class ManifestProtocol: URLProtocol, @unchecked Sendable {
     #expect(parsed.videos.first?.primaryURL.host == "upos-sz-mirrorcos.bilivideo.com")
     #expect(parsed.videos.first?.urlCandidates.count == 1)
   }
+  @Test func edgeOnlyAudioAndVideoKeepTheirSignedRoutes() async throws {
+    let query = "?token=fixture%2F%2B%3D&empty=&order=1,2"
+    let audioURL = "https://xy1x2x3x4xy.mcdn.bilivideo.cn:8082/audio.m4s" + query
+    let backup = "https://rpc3207c.edge.mountaintoys.cn:4483/audio.m4s" + query
+    let videoURL = "https://xy1x2x3x4xy.edge.mountaintoys.cn:8082/video.m4s" + query
+    var audio = track(audioURL, audio: true)
+    audio["backupUrl"] = [backup, audioURL]
+    let parsed = try await streams([track(videoURL)], audio: [audio])
+    #expect(parsed.audio.urlCandidates.map(\.absoluteString) == [audioURL, backup])
+    #expect(parsed.videos.first?.primaryURL.absoluteString == videoURL)
+    #expect(parsed.diagnostics["manifest.audio.available"] == "1/1")
+    #expect(!parsed.diagnostics.values.joined().contains("token="))
+    for url in parsed.audio.urlCandidates + parsed.videos.flatMap(\.urlCandidates) {
+      #expect(BiliMediaCDNURLPolicy().allows(url))
+      #expect(!PublicHTTPSURLPolicy().allows(url))
+    }
+  }
+  @Test func edgePortsAreRestrictedToKnownNodeAndPortPairs() throws {
+    let policy = BiliMediaCDNURLPolicy()
+    for address in [
+      "https://mcdn.bilivideo.cn:8082/a", "https://upos.bilivideo.com:8082/a",
+      "https://node.mcdn.bilivideo.cn:4483/a", "https://node.edge.mountaintoys.cn:8080/a",
+      "https://node.mountaintoys.cn:4483/a", "https://edge.mountaintoys.cn:4483/a",
+      "https://node.edge.mountaintoys.cn.evil.example:4483/a",
+      "https://user@node.edge.mountaintoys.cn:4483/a", "https://node.mcdn.bilivideo.cn:8082/a#x",
+      "https://127.0.0.1:8082/a", "https://localhost:4483/a", "https://[::1]:8082/a",
+    ] {
+      #expect(policy.normalizedURL(address) == nil)
+    }
+    #expect(!policy.allows(try #require(URL(string: "http://node.edge.mountaintoys.cn:4483/a"))))
+  }
   @Test func httpMediaUpgradesToHTTPSAndPreservesSignedQuery() async throws {
     let query = "token=fixture%2Fvalue%2B%3D&order=0,1&empty="
     let parsed = try await streams([track("http://upos-sz-mirrorcos.bilivideo.com/video.m4s?" + query)])

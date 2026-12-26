@@ -12,7 +12,7 @@ final class ParallelVideoStream: HTTPRangeStreaming, Sendable {
 
   init(
     connections: Int, videoURLs: Set<URL> = [],
-    source: any HTTPRangeStreaming = HTTPRangeStreamingClient(), startup: Bool = false
+    source: any HTTPRangeStreaming = BiliMediaTransport(), startup: Bool = false
   ) {
     self.videoURLs = videoURLs
     self.connections = max(1, min(32, connections))

@@ -55,9 +55,9 @@ struct GuidePage: Identifiable {
 }
 
 enum GuideContent {
-  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.15"
+  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.16"
   // Increment only when guide content changes, not on every build.
-  static let revision = "2026-12-27-release-1.1.15"
+  static let revision = "2026-12-27-release-1.1.16"
   static let tutorial: [GuidePage] = [
     .init(id: "account", title: "登录与账号", location: "左下角个人中心 → 账户信息", symbol: "person.crop.circle", paragraphs: [
       "点击“登录”，用哔哩哔哩 App 扫描二维码，并在手机上确认。同一次扫码会完成浏览与互动所需的登录，凭证保存在本机钥匙串。",
@@ -113,6 +113,9 @@ enum GuideContent {
       "使用指南和更新说明会在首次安装或对应版本首次打开时展示一次。之后可从“帮助”菜单或“设置 → 关于”重新打开。"], settingsTab: 0)
   ]
   static let currentUpdates: [GuidePage] = [
+    .init(id: "update-1116-playback", title: "修复部分视频黑屏", location: "macOS 1.1.16 / iOS 0.1.13", symbol: "play.rectangle", paragraphs: [
+      "部分视频能看到标题和评论，播放器却提示“没有可用的音频播放源”。新版已能识别这些视频使用的音视频线路。",
+      "重新打开之前播放失败的视频即可，无需清缓存或重新登录。"]),
     .init(id: "update-1115-browse", title: "首页浏览与播放返回", location: "macOS 1.1.15 / iOS 0.1.12", symbol: "rectangle.grid.2x2", paragraphs: [
       "Mac 首页调整了侧栏、搜索框和视频卡片的间距。滚动期间暂停悬停预览，封面按显示尺寸解码。",
       "从相关推荐进入新视频后，点左箭头返回上一个视频，点旁边的网格按钮回到列表。个人中心新增课堂入口。",

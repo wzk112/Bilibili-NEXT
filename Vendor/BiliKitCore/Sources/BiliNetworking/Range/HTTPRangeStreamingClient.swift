@@ -62,21 +62,26 @@ public final class HTTPRangeStreamingClient: HTTPRangeStreaming, Sendable {
     static let resourceTimeout: TimeInterval = 7 * 24 * 60 * 60
 
     private let transport: URLSessionRangeTransport
-    private let urlPolicy = PublicHTTPSURLPolicy()
+    private let mediaURLPolicy: BiliMediaCDNURLPolicy?
 
     public convenience init() { self.init(maximumConnectionsPerHost: 6) }
 
-    public convenience init(maximumConnectionsPerHost: Int, connectionProxyDictionary: [AnyHashable: Any]? = nil) {
+    public convenience init(
+        maximumConnectionsPerHost: Int,
+        connectionProxyDictionary: [AnyHashable: Any]? = nil,
+        mediaURLPolicy: BiliMediaCDNURLPolicy? = nil
+    ) {
         let configuration = URLSessionConfiguration.credentialFreeEphemeral()
         configuration.timeoutIntervalForRequest = Self.idleTimeout
         configuration.timeoutIntervalForResource = Self.resourceTimeout
         configuration.httpMaximumConnectionsPerHost = max(1, min(32, maximumConnectionsPerHost))
         configuration.connectionProxyDictionary = connectionProxyDictionary
-        self.init(transport: URLSessionRangeTransport(configuration: configuration))
+        self.init(transport: URLSessionRangeTransport(configuration: configuration), mediaURLPolicy: mediaURLPolicy)
     }
 
-    init(transport: URLSessionRangeTransport) {
+    init(transport: URLSessionRangeTransport, mediaURLPolicy: BiliMediaCDNURLPolicy? = nil) {
         self.transport = transport
+        self.mediaURLPolicy = mediaURLPolicy
     }
 
     public func stream(
@@ -90,7 +95,7 @@ public final class HTTPRangeStreamingClient: HTTPRangeStreaming, Sendable {
         onResponse: @escaping @Sendable (HTTPRangeStreamResponse) async throws -> Void,
         onChunk: @escaping @Sendable (Data) async throws -> Void
     ) async throws -> HTTPRangeStreamResult {
-        guard urlPolicy.allows(url) else {
+        guard mediaURLPolicy?.allows(url) ?? PublicHTTPSURLPolicy().allows(url) else {
             throw HTTPRangeResponseError.disallowedURL
         }
         guard (expectedCompleteLength ?? 1) > 0,

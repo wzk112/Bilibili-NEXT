@@ -10,11 +10,15 @@ public struct PublicHTTPSURLPolicy: Sendable {
     public init() {}
 
     public func allows(_ url: URL) -> Bool {
+        (url.port == nil || url.port == 443) && allowsExceptPort(url)
+    }
+
+    /// Media nodes have a separate host/port allowlist. All other checks are shared.
+    func allowsExceptPort(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
             url.user == nil,
             url.password == nil,
             url.fragment == nil,
-            url.port == nil || url.port == 443,
             let rawHost = url.host?.lowercased(),
             !rawHost.isEmpty
         else {

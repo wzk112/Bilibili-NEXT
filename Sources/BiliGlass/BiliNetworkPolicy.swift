@@ -14,6 +14,7 @@ enum BiliNetworkPolicy {
   }
   static let directDomains = [
     "bilibili.com", "hdslb.com", "biliimg.com", "bilivideo.com", "bilivideo.cn", "acgvideo.com", "b23.tv",
+    "edge.mountaintoys.cn",
   ]
 
   static func proxySettings(bypass: Bool, system: [AnyHashable: Any]) -> [AnyHashable: Any]? {
@@ -82,7 +83,7 @@ final class BiliMediaTransport: HTTPRangeStreaming, @unchecked Sendable {
       let config = URLSessionConfiguration.ephemeral
       BiliNetworkPolicy.configure(config, bypass: bypass)
       let client = HTTPRangeStreamingClient(maximumConnectionsPerHost: 32,
-        connectionProxyDictionary: config.connectionProxyDictionary)
+        connectionProxyDictionary: config.connectionProxyDictionary, mediaURLPolicy: BiliMediaCDNURLPolicy())
       current = (bypass, client)
       return client
     }

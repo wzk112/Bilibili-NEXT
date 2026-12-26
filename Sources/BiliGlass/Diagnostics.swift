@@ -645,7 +645,7 @@ import WebKit
               let start = ContinuousClock.now
               do {
                 let result = try await withDeadline(seconds: 8) {
-                  try await HTTPRangeClient().fetch(from: [url], range: HTTPByteRange(start: offset, endInclusive: offset + 1_048_575), headers: API.mediaHeaders)
+                  try await HTTPRangeClient(streamer: BiliMediaTransport()).fetch(from: [url], range: HTTPByteRange(start: offset, endInclusive: offset + 1_048_575), headers: API.mediaHeaders)
                 }
                 let c = start.duration(to: .now).components
                 probes.append(["host": url.host ?? "", "offset": offset, "bytes": result.body.count, "ms": Int(c.seconds * 1000 + c.attoseconds / 1_000_000_000_000_000)])
@@ -695,7 +695,7 @@ import WebKit
           do {
             if mode == "stream" {
               _ = try await withDeadline(seconds: 8) {
-                try await HTTPRangeStreamingClient().stream(from: url, rangeHeader: range.headerValue,
+                try await BiliMediaTransport().stream(from: url, rangeHeader: range.headerValue,
                   expectedRange: range, expectedCompleteLength: nil, headers: API.mediaHeaders,
                   allowedContentTypes: nil, requiresContentLength: true, onResponse: { _ in },
                   onChunk: { data in bytes.withLock { $0 += data.count } })
