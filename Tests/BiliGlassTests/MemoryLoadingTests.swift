@@ -6,6 +6,18 @@ import Testing
 @testable import BiliGlass
 
 @Suite struct MemoryLoadingTests {
+  @Test func thumbnailBucketsCoverRetinaCardsWithoutJumpingFrom512To900() {
+    #expect(ThumbnailCache.pixelSize(140) == 192)
+    #expect(ThumbnailCache.pixelSize(333) == 384)
+    #expect(ThumbnailCache.pixelSize(513) == 640)
+    #expect(ThumbnailCache.pixelSize(690) == 768)
+    #expect(ThumbnailCache.pixelSize(2000) == 900)
+    for width in 1...900 {
+      let size = ThumbnailCache.pixelSize(width)
+      #expect(size >= width && size - width < 132 && ThumbnailCache.pixelSize(size) == size)
+    }
+  }
+
   @Test func pagePrefixIsOnDiskBeforeDownloadCompletesAndOnlyPublishesExactLength() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

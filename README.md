@@ -6,11 +6,15 @@ macOS 新手指南和更新说明可从“帮助”菜单或“设置 → 关于
 
 <img src="Assets/Bilibili-NEXT-macOS.svg" width="128" alt="Bilibili NEXT icon">
 
-源码支持 macOS 15+、iOS / iPadOS 26+（macOS 26 使用 Liquid Glass） 的非官方哔哩哔哩客户端，主要使用 SwiftUI、Liquid Glass 和 AVPlayer。本次双端版本为 macOS 1.1.14（build 26，Apple silicon）与 iOS / iPadOS 0.1.11 开发预览（build 17，需要自签的 IPA）。安装文件以 [v1.1.14 发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.14) 的 Assets 为准。
+源码支持 macOS 15+、iOS / iPadOS 26+（macOS 26 使用 Liquid Glass） 的非官方哔哩哔哩客户端，主要使用 SwiftUI、Liquid Glass 和 AVPlayer。本次双端版本为 macOS 1.1.15（build 27，Apple silicon）与 iOS / iPadOS 0.1.12 开发预览（build 18，需要自签的 IPA）。安装文件以 [v1.1.15 发布页](https://github.com/wzk112/Bilibili-NEXT/releases/tag/v1.1.15) 的 Assets 为准。
 
 从 [GitHub Releases](https://github.com/wzk112/Bilibili-NEXT/releases/latest) 下载 Apple silicon 发布包，解压后将 `Bilibili NEXT.app` 放入应用程序目录。扫码登录后，登录信息保存在 macOS 钥匙串。开发构建使用本机已有的 Apple Development 签名；从早期临时签名版本迁移时，系统可能要求重新授权一次。
 
 当前发布包未进行 Developer ID 公证，其他 Mac 的系统信任流程尚未验证；也可以下载源码自行构建。
+
+## macOS 1.1.15 / iOS 0.1.12
+
+Mac 首页减少滚动时的封面解码和悬停预览开销，从相关推荐可逐层返回。手机和平板支持从账号历史续播、按 UP 主筛选动态、在首页切换列数和从视频卡片直接分享。双端增加历史记录收藏标记与单条账号记录删除。
 
 ## macOS 1.1.14 / iOS 0.1.11
 

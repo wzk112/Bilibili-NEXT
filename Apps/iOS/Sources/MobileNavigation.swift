@@ -7,6 +7,11 @@ import SwiftUI
   var detail: Detail?
   var cid: Int?
   var resume: PlaybackResume?
+  var historyEntry: AccountHistoryEntry?
+  func initialPosition(for cid: Int, store: Store) -> Double {
+    historyEntry?.position(for: cid, localPosition: store.position(bvid, cid: cid))
+      ?? store.position(bvid, cid: cid)
+  }
   var queue: [PlaybackQueueItem] = []
   var comments = Comments()
   var section = 0

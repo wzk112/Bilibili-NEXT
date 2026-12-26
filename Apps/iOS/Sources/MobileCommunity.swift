@@ -567,7 +567,53 @@ struct MobileDownloadsPage: View {
   @State private var selecting = false
   @State private var selected = Set<UUID>()
   private var selectedEntries: [SavedDownload] { store.downloads.saved.filter { selected.contains($0.id) } }
-  var body: some View {
+  private func completedRow(_ entry: SavedDownload) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      if selecting {
+        Button {
+          if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
+        } label: {
+          Image(systemName: selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+            .frame(width: 44, height: 44)
+        }.accessibilityLabel("选择 " + entry.video.title)
+          .accessibilityValue(selected.contains(entry.id) ? "已选择" : "未选择")
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        Text(entry.video.title).lineLimit(2)
+        Text(entry.quality + (entry.danmakuPath == nil ? "" : " · 含弹幕"))
+          .font(.caption).foregroundStyle(.secondary)
+        if !selecting {
+          HStack {
+            Button("离线播放") { store.openSaved(entry) }
+            Spacer()
+            ShareLink(item: URL(fileURLWithPath: entry.path)) { Image(systemName: "square.and.arrow.up") }
+            Menu {
+              Button("移除记录") { store.downloads.forget(entry) }
+              if entry.cached == true { Button("删除文件", role: .destructive) { deleting = [entry] } }
+            } label: { Image(systemName: "ellipsis") }
+          }
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+  private func pendingRow(_ job: DownloadJob) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(job.video.title).lineLimit(2)
+      ProgressView(value: job.progress)
+      HStack {
+        Text(job.error ?? job.status).font(.caption)
+        Spacer()
+        if job.cancelled || job.error != nil {
+          Button("继续") { store.downloads.retry(job, api: store.api) }
+        } else {
+          Button("暂停") { store.downloads.pause(job) }
+        }
+        Menu { Button("移除任务", role: .destructive) { store.downloads.removeJob(job) } }
+          label: { Image(systemName: "ellipsis") }
+      }
+    }
+  }
+  private var downloadList: some View {
     List {
       Section {
         Text("下载在前台运行，挂起后可能暂停。任务与已收分块会保留，重新打开后可继续。")
@@ -592,61 +638,24 @@ struct MobileDownloadsPage: View {
       if store.downloads.jobs.contains(where: { !$0.finished }) {
         Section("进行中") {
           ForEach(store.downloads.jobs.filter { !$0.finished }, id: \.pendingRowID) { job in
-            VStack(alignment: .leading, spacing: 10) {
-              Text(job.video.title).lineLimit(2)
-              ProgressView(value: job.progress)
-              HStack {
-                Text(job.error ?? job.status).font(.caption)
-                Spacer()
-                if job.cancelled || job.error != nil {
-                  Button("继续") { store.downloads.retry(job, api: store.api) }
-                } else {
-                  Button("暂停") { store.downloads.pause(job) }
-                }
-                Menu { Button("移除任务", role: .destructive) { store.downloads.removeJob(job) } }
-                  label: { Image(systemName: "ellipsis") }
-              }
-            }
+            pendingRow(job)
           }
         }
       }
       if !store.downloads.saved.isEmpty {
         Section("已完成") {
           ForEach(store.downloads.saved, id: \.completedRowID) { entry in
-            HStack(alignment: .top, spacing: 12) {
-              if selecting {
-                Button {
-                  if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
-                } label: {
-                  Image(systemName: selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
-                    .frame(width: 44, height: 44)
-                }.accessibilityLabel("选择 " + entry.video.title)
-                  .accessibilityValue(selected.contains(entry.id) ? "已选择" : "未选择")
-              }
-              VStack(alignment: .leading, spacing: 10) {
-                Text(entry.video.title).lineLimit(2)
-                Text(entry.quality + (entry.danmakuPath == nil ? "" : " · 含弹幕"))
-                  .font(.caption).foregroundStyle(.secondary)
-                if !selecting {
-                  HStack {
-                    Button("离线播放") { store.openSaved(entry) }
-                    Spacer()
-                    ShareLink(item: URL(fileURLWithPath: entry.path)) { Image(systemName: "square.and.arrow.up") }
-                    Menu {
-                      Button("移除记录") { store.downloads.forget(entry) }
-                      if entry.cached == true { Button("删除文件", role: .destructive) { deleting = [entry] } }
-                    } label: { Image(systemName: "ellipsis") }
-                  }
-                }
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }
+            completedRow(entry)
           }
         }
       }
       if !store.downloads.jobs.contains(where: { !$0.finished }) && store.downloads.saved.isEmpty {
         ContentUnavailableView("还没有下载", systemImage: "arrow.down.circle", description: Text("播放页选择清晰度后点击下载"))
       }
-    }.buttonStyle(.borderless).navigationTitle("下载")
+    }
+  }
+  var body: some View {
+    downloadList.buttonStyle(.borderless).navigationTitle("下载")
       .toolbar {
         Button(selecting ? "完成" : "选择") { selecting.toggle(); selected.removeAll() }
           .disabled(store.downloads.saved.isEmpty && !selecting)

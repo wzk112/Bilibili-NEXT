@@ -41,7 +41,6 @@ struct MacSidebar: View {
       let needsScroll = rowsHeight + MacSidebarGeometry.compactInset * 2 + MacSidebarGeometry.compactFooterHeight
         + MacSidebarGeometry.footerSpacing > availableHeight
       VStack(spacing: 0) {
-        Spacer(minLength: 0)
         if needsScroll {
           ScrollView(.vertical) { rows(shape: shape) }
             .scrollIndicators(.never)
@@ -84,7 +83,7 @@ struct MacSidebar: View {
         .frame(height: MacSidebarGeometry.rowHeight)
         .clipped()
         .font(.system(size: 14, weight: selected ? .semibold : .regular))
-        .background(selected ? biliPink.opacity(0.19) : .clear, in: row)
+        .background(selected ? biliPink.opacity(0.15) : .clear, in: row)
         .contentShape(row)
     }
     .buttonStyle(NavigationButtonStyle()).help(destination.rawValue)
@@ -161,6 +160,7 @@ struct MacNavigationMenu: View {
 
 struct PersonalActionsRow: View {
   @Bindable var store: Store
+  @State private var classroom: WebTarget?
   static let destinations: [Destination] = [.favorites, .later, .history, .downloads, .messages]
   var body: some View {
     HStack(spacing: 12) {
@@ -178,6 +178,26 @@ struct PersonalActionsRow: View {
         }.buttonStyle(.pointerPlain).help(destination.rawValue).accessibilityLabel(destination.rawValue)
           .accessibilityIdentifier("personal-" + destination.rawValue)
       }
+      Button {
+        guard store.api.signedIn else { store.login(); return }
+        classroom = WebTarget(url: URL(string: "https://www.bilibili.com/cheese/mine/list")!,
+          title: "哔哩哔哩课堂 · 我的已购")
+      } label: {
+        Label("课堂", systemImage: "graduationcap").font(.callout)
+          .frame(maxWidth: .infinity, minHeight: 26)
+          .padding(.horizontal, 10).padding(.vertical, 13).floatingGlass(12)
+          .contentShape(.rect(cornerRadius: 12))
+      }.buttonStyle(.pointerPlain).help("在官方课堂页面查看已购课程")
+        .accessibilityIdentifier("personal-classroom")
+    }.sheet(item: $classroom) { target in
+      VStack(spacing: 0) {
+        HStack {
+          Link("在浏览器打开", destination: target.url)
+          Spacer()
+          Button("完成") { classroom = nil }.keyboardShortcut(.cancelAction)
+        }.padding(12)
+        OfficialWebPanel(target: target, api: store.api)
+      }.frame(minWidth: 960, minHeight: 660)
     }
   }
 }

@@ -33,7 +33,7 @@ import Observation
     guard enabled(), api.signedIn else { reset(); return }
     guard aid > 0, cid > 0, seconds.isFinite, seconds > 0, seconds < Double(Int.max) else { return }
     let progress = Progress(aid: aid, bvid: bvid, cid: cid, seconds: Int(seconds))
-    if !final, let previous = lastAttempt[progress.key], now.timeIntervalSince(previous) < 30 { return }
+    if !final, let previous = lastAttempt[progress.key], now.timeIntervalSince(previous) < 15 { return }
     guard confirmed[progress.key] != progress.seconds || task != nil else { return }
     lastAttempt[progress.key] = now
     // Keep the latest position per episode, with at most one request in flight.

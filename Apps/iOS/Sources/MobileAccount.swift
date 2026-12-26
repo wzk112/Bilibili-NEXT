@@ -345,7 +345,7 @@ struct MobileAccount: View {
       Section {
         NavigationLink("设置", systemImage: "gearshape") { MobileSettings(store: store) }
         if store.account != nil {
-          Button("账户信息") {
+          Button("账户信息", systemImage: "person.text.rectangle") {
             store.webTarget = WebTarget(
               url: URL(string: "https://account.bilibili.com/account/home")!, title: "账户信息")
           }
@@ -466,11 +466,13 @@ struct MobileFavorites: View {
   }
 }
 struct MobileHistory: View {
+  @Environment(\.scenePhase) private var phase
   @Bindable var store: Store
   @State private var local = false
   @State private var query = ""
   @State private var unfinishedOnly = false
   @State private var removal: AccountHistoryEntry?
+  @State private var accountRemoval: AccountHistoryEntry?
   private var rows: [AccountHistoryEntry] {
     AccountHistoryEntry.merged(
       remote: local ? [] : store.accountHistory.items, local: store.history, accountID: store.owner)
@@ -485,20 +487,27 @@ struct MobileHistory: View {
       Toggle("只看未看完", isOn: $unfinishedOnly)
       ForEach(rows) { entry in
         Button {
-          store.open(entry.video.bvid, initialCID: entry.cid > 0 ? entry.cid : nil)
+          store.openHistory(entry)
         } label: {
           HStack(spacing: 12) {
             Thumbnail(url: entry.video.cover).frame(width: 120, height: 68).clipShape(
               .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 7) {
               Text(entry.video.title).lineLimit(2)
-              Text((entry.isLocal ? "本机 · " : "账号 · ") + entry.progressLabel)
-                .font(.caption).foregroundStyle(.secondary)
+              HStack(spacing: 6) {
+                Text((entry.isLocal ? "本机 · " : "账号 · ") + entry.progressLabel)
+                if entry.isFavorite { Label("已收藏", systemImage: "star.fill").foregroundStyle(.orange) }
+              }.font(.caption).foregroundStyle(.secondary)
             }
-          }
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }.buttonStyle(.plain)
-          .swipeActions {
+          .accessibilityIdentifier("history-entry-\(entry.video.bvid)")
+          .swipeActions(allowsFullSwipe: false) {
             if local { Button("移除本机记录", systemImage: "trash") { removal = entry }.tint(.red) }
+            if !local && entry.archiveID != nil {
+              Button("删除账号记录", systemImage: "trash") { accountRemoval = entry }
+                .tint(.red).disabled(store.accountHistory.deleting)
+            }
           }
       }
       if !local {
@@ -520,6 +529,7 @@ struct MobileHistory: View {
           description: Text("播放过的视频会显示在这里。"))
       }
     }.navigationTitle("观看记录")
+      .modifier(AccountHistoryRemoval(entry: $accountRemoval, history: store.accountHistory, api: store.api))
       .searchable(text: $query, prompt: "标题、UP 主或 BV 号")
       .confirmationDialog("移除这条本机观看记录？", isPresented: Binding(
         get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { entry in
@@ -530,8 +540,10 @@ struct MobileHistory: View {
               UserDefaults.standard.set(data, forKey: "history")
             }
           }
-        }.task(id: store.account?.mid) {
-      if store.account != nil { await store.accountHistory.loadIfNeeded(api: store.api) }
+        }.task(id: "\(store.account?.mid ?? 0):\(local):\(phase):\(store.showPlayer)") {
+      if !local, phase == .active, !store.showPlayer, store.account != nil {
+        await store.accountHistory.loadIfNeeded(api: store.api)
+      }
     }.refreshable {
       if !local && store.account != nil {
         await store.accountHistory.load(api: store.api, refresh: true)
@@ -558,16 +570,21 @@ struct MobileProfile: View {
               Text(p.bio).font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             }
-            HStack(spacing: 16) {
-              statistic("关注", count: p.following)
-              statistic("粉丝", count: p.fans)
+            HStack(spacing: 0) {
+              relationLink("关注", count: p.following, followers: false)
+              Divider().frame(height: 24)
+              relationLink("粉丝", count: p.fans, followers: true)
+              Divider().frame(height: 24)
               statistic("投稿", count: p.videos)
-            }
+            }.padding(.vertical, 6).frame(maxWidth: 440)
+              .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 16))
             if mid != store.account?.mid {
               Button(p.isFollowed ? "已关注" : "关注") { Task { await follow(p) } }
                 .buttonStyle(.appGlassButton).disabled(changing)
             }
-          }.frame(maxWidth: .infinity).padding(.vertical, 12)
+          }.frame(maxWidth: .infinity).padding(16)
+            .background(LinearGradient(colors: [biliPink.opacity(0.10), .clear],
+              startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: AppMetrics.panelRadius))
         }
         if loading { ProgressView("正在加载用户资料").frame(maxWidth: .infinity) }
         if let error { MobileError(text: error) { Task { await loadProfile() } } }
@@ -598,6 +615,14 @@ struct MobileProfile: View {
         async let feed: () = loadVideos(reset: true)
         _ = await (header, feed)
       }
+  }
+  private func relationLink(_ title: String, count: Int, followers: Bool) -> some View {
+    NavigationLink {
+      MobileRelations(store: store, mid: mid, followers: followers)
+    } label: {
+      statistic(title, count: count).frame(minHeight: 44).contentShape(.rect)
+    }.buttonStyle(.plain).accessibilityLabel("\(title) \(count)")
+      .accessibilityIdentifier(followers ? "profile-followers" : "profile-following")
   }
   private func statistic(_ title: String, count: Int) -> some View {
     VStack(spacing: 4) {
@@ -636,10 +661,50 @@ struct MobileProfile: View {
     } catch { self.error = error.localizedDescription }
   }
 }
+struct MobileRelations: View {
+  @Bindable var store: Store
+  let mid: Int
+  let followers: Bool
+  @State private var relations = RelationList()
+  var body: some View {
+    List {
+      ForEach(relations.people) { person in
+        NavigationLink {
+          MobileProfile(store: store, mid: person.id)
+        } label: {
+          HStack(spacing: 12) {
+            MobileAvatar(url: person.face).frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 4) {
+              Text(person.name).font(.headline)
+              if !person.bio.isEmpty {
+                Text(person.bio).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+              }
+            }
+          }.padding(.vertical, 4)
+        }.accessibilityIdentifier("relation-\(person.id)")
+      }
+      if relations.loading { ProgressView().frame(maxWidth: .infinity) }
+      else if let error = relations.error {
+        MobileError(text: error) { Task { await load() } }
+      } else if relations.people.isEmpty {
+        ContentUnavailableView(followers ? "暂无可见粉丝" : "暂无可见关注", systemImage: "person.2")
+      } else if relations.hasMore {
+        Button("加载更多") { Task { await load() } }
+      }
+    }.navigationTitle(followers ? "粉丝" : "关注")
+      .navigationBarTitleDisplayMode(.inline)
+      .task { if relations.people.isEmpty { await load() } }
+      .refreshable { await load(refresh: true) }
+  }
+  private func load(refresh: Bool = false) async {
+    await relations.load(api: store.api, mid: mid, followers: followers, refresh: refresh)
+  }
+}
 struct MobileSettings: View {
   @AppStorage("interfaceAnimations") private var interfaceAnimations = true
   @Bindable var store: Store
   @AppStorage("appearance") private var appearance = "system"
+  @AppStorage("glassStyle") private var glassStyle = "regular"
   @AppStorage("autoPlay") private var autoPlay = true
   @AppStorage("autoPlayParts") private var autoParts = true
   @AppStorage("autoPlayNext") private var autoNext = false
@@ -674,6 +739,10 @@ struct MobileSettings: View {
           Text("浅色").tag("light")
           Text("深色").tag("dark")
         }
+        Picker("玻璃材质", selection: $glassStyle) {
+          Text("柔和").tag("regular")
+          Text("通透").tag("clear")
+        }.accessibilityIdentifier("mobile-glass-style")
       }
       Section("首页与导航") {
         BrowsePreferenceFields()

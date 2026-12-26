@@ -8,6 +8,14 @@ struct AccountHistoryEntry: Identifiable {
   let viewedAt: Date
   let part: String
   var isLocal = false
+  var archiveID: Int?
+  var isFavorite = false
+  /// A history row describes one episode. A removed episode may fall back to P1.
+  func position(for selectedCID: Int, localPosition: @autoclosure () -> Double) -> Double {
+    if isLocal && cid == 0 { return localPosition() }
+    guard selectedCID > 0, selectedCID == cid, progress > 0 else { return 0 }
+    return Double(progress)
+  }
   var progressLabel: String {
     if progress < 0 || (video.duration > 0 && progress >= video.duration) { return "已看完" }
     return "看到 " + String(format: "%d:%02d", progress / 60, progress % 60)
@@ -31,8 +39,10 @@ struct AccountHistoryEntry: Identifiable {
       let cid = entry.lastCID ?? (entry.positions.count == 1 ? Int(entry.positions.keys.first ?? "") : nil) ?? 0
       let seconds = entry.positions["\(cid)"] ?? 0
       let progress = seconds.isFinite && seconds >= 0 && seconds < Double(Int.max) ? Int(seconds) : 0
+      let account = newest[entry.video.bvid]
       newest[entry.video.bvid] = Self(video: entry.video, cid: cid, progress: progress,
-        viewedAt: entry.date, part: "", isLocal: true)
+        viewedAt: entry.date, part: "", isLocal: true,
+        archiveID: account?.archiveID, isFavorite: account?.isFavorite ?? false)
     }
     return newest.values.sorted {
       $0.viewedAt == $1.viewedAt ? $0.id < $1.id : $0.viewedAt > $1.viewedAt
@@ -47,7 +57,9 @@ struct AccountHistoryEntry: Identifiable {
       duration: json["duration"] as? Int ?? 0, views: 0),
       cid: history["cid"] as? Int ?? 0, progress: json["progress"] as? Int ?? 0,
       viewedAt: Date(timeIntervalSince1970: (json["view_at"] as? NSNumber)?.doubleValue ?? 0),
-      part: history["part"] as? String ?? "")
+      part: history["part"] as? String ?? "",
+      archiveID: (history["oid"] as? Int).flatMap { $0 > 0 ? $0 : nil },
+      isFavorite: json["is_fav"] as? Bool == true || json["is_fav"] as? Int == 1)
   }
 }
 
@@ -59,19 +71,44 @@ struct AccountHistoryEntry: Identifiable {
   private var cursor: [String: String] = [:]
   private var generation = UUID()
   private var owner: String?
-  private var loaded = false
+  private var updatedAt: Date?
+  private var authentication: UUID?
+  private(set) var deleting = false
+  var deletionError: String?
   func reset() {
     generation = UUID(); items = []; cursor = [:]; owner = nil
-    loading = false; hasMore = true; loaded = false; error = nil
+    loading = false; hasMore = true; updatedAt = nil; error = nil
+    authentication = nil; deleting = false; deletionError = nil
   }
-  func load(api: API, refresh: Bool = false) async {
+  func remove(_ entry: AccountHistoryEntry, api: API) async {
+    guard !deleting, let aid = entry.archiveID, aid > 0, api.signedIn,
+      authentication == api.authenticationGeneration,
+      items.contains(where: { $0.archiveID == aid && $0.video.bvid == entry.video.bvid }) else { return }
+    let auth = api.authenticationGeneration
+    deleting = true
+    deletionError = nil
+    defer { if auth == authentication { deleting = false } }
+    do {
+      _ = try await api.post("/x/v2/history/delete", ["kid": "archive_\(aid)"])
+      guard auth == authentication && auth == api.authenticationGeneration else { return }
+      // Ignore pages requested before the server confirmed removal.
+      generation = UUID()
+      loading = false
+      items.removeAll { $0.archiveID == aid }
+    } catch {
+      if auth == authentication && !(error is CancellationError) { deletionError = error.localizedDescription }
+    }
+  }
+  func load(api: API, refresh: Bool = false, preserveOlderPages: Bool = false) async {
     let currentOwner = api.cookies["DedeUserID"] ?? (api.signedIn ? "signed-in" : "guest")
-    if currentOwner != owner { reset(); owner = currentOwner }
+    if currentOwner != owner || authentication != api.authenticationGeneration {
+      reset(); owner = currentOwner; authentication = api.authenticationGeneration
+    }
     guard api.signedIn else { error = "登录后查看账号历史"; return }
     if refresh { generation = UUID(); loading = false }
     guard !loading, refresh || hasMore else { return }
     let token = generation
-    let authentication = api.authenticationGeneration
+    let requestAuth = api.authenticationGeneration
     let previous = refresh ? [:] : cursor
     var query = previous
     query["type"] = "archive"; query["ps"] = "30"
@@ -80,39 +117,74 @@ struct AccountHistoryEntry: Identifiable {
       let data = try await api.request("/x/web-interface/history/cursor", query)
       try Task.checkCancellation()
       guard token == generation else { return }
-      guard authentication == api.authenticationGeneration else { throw CancellationError() }
+      guard requestAuth == api.authenticationGeneration else { throw CancellationError() }
       let list = data["list"] as? [[String: Any]] ?? []
       let parsed = list.compactMap(AccountHistoryEntry.parse)
       var seen = Set(refresh ? [] : items.map(\.id))
       let unique = parsed.filter { seen.insert($0.id).inserted }
-      items = refresh ? unique : items + unique
       let raw = data["cursor"] as? [String: Any] ?? [:]
       let next = ["max": String((raw["max"] as? NSNumber)?.int64Value ?? 0),
         "view_at": String((raw["view_at"] as? NSNumber)?.int64Value ?? 0),
         "business": raw["business"] as? String ?? ""]
+      // A foreground refresh should not throw away pages below the visible row.
+      // Only reuse the old cursor when the refreshed window overlaps our list.
+      if preserveOlderPages, refresh, next["max"] != "0", let last = unique.last,
+        let boundary = items.firstIndex(where: { $0.id == last.id }), boundary + 1 < items.count {
+        items = unique + items.dropFirst(boundary + 1).filter { seen.insert($0.id).inserted }
+        updatedAt = .now
+        loading = false
+        return
+      }
+      items = refresh ? unique : items + unique
       // Even an unrenderable/deleted item advances the server cursor.
       hasMore = !list.isEmpty && next != previous && next["max"] != "0"
-      cursor = next; loaded = true; loading = false
+      cursor = next; loading = false
+      if previous.isEmpty { updatedAt = .now }
     } catch {
       guard token == generation else { return }
       loading = false
       if !(error is CancellationError) { self.error = error.localizedDescription }
     }
   }
-  func loadIfNeeded(api: API) async {
+  func loadIfNeeded(api: API, now: Date = .now) async {
     let currentOwner = api.cookies["DedeUserID"] ?? (api.signedIn ? "signed-in" : "guest")
-    if !loaded || owner != currentOwner { await load(api: api, refresh: true) }
+    if owner == currentOwner && authentication == api.authenticationGeneration {
+      guard !loading else { return }
+      if let updatedAt, now.timeIntervalSince(updatedAt) < 15 { return }
+    }
+    await load(api: api, refresh: true, preserveOlderPages: true)
+  }
+}
+
+struct AccountHistoryRemoval: ViewModifier {
+  @Binding var entry: AccountHistoryEntry?
+  @Bindable var history: AccountHistory
+  let api: API
+  func body(content: Content) -> some View {
+    content.confirmationDialog("删除这条账号观看记录？", isPresented: Binding(
+      get: { entry != nil }, set: { if !$0 { entry = nil } }), titleVisibility: .visible,
+      presenting: entry) { row in
+        Button("删除账号记录", role: .destructive) { Task { await history.remove(row, api: api) } }
+      } message: { row in
+        Text("将从当前账号的观看历史中删除《\(row.video.title)》。本机记录仍会保留。")
+      }
+      .alert("删除账号记录失败", isPresented: Binding(
+        get: { history.deletionError != nil }, set: { if !$0 { history.deletionError = nil } })
+      ) { Button("好") { history.deletionError = nil } } message: { Text(history.deletionError ?? "") }
+      .onChange(of: api.authenticationGeneration) { entry = nil }
   }
 }
 
 #if os(macOS)
 struct HistoryPage: View {
   @Bindable var store: Store
+  @Environment(\.scenePhase) private var phase
   @AppStorage("historySource") private var source = "account"
   @AppStorage("syncWatchHistory") private var syncWatchHistory = true
   @State private var query = ""
   @State private var unfinishedOnly = false
   @State private var removal: AccountHistoryEntry?
+  @State private var accountRemoval: AccountHistoryEntry?
   private var combined: [AccountHistoryEntry] {
     AccountHistoryEntry.merged(remote: source == "local" ? [] : store.accountHistory.items,
       local: store.history, accountID: store.api.cookies["DedeUserID"])
@@ -157,11 +229,21 @@ struct HistoryPage: View {
                       HStack {
                         Text(entry.viewedAt.formatted(AppDateFormat.timestamp))
                         if entry.isLocal { Text("本机").font(.caption2) }
+                        if entry.isFavorite {
+                          Image(systemName: "star.fill").foregroundStyle(.orange)
+                            .help("已收藏").accessibilityLabel("已收藏")
+                        }
                         Spacer()
                         Text(entry.progressLabel)
                       }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
                     }.contentShape(.rect(cornerRadius: 22))
                   }.buttonStyle(.plain)
+                    .contextMenu {
+                      if entry.archiveID != nil {
+                        Button("删除账号记录…", systemImage: "trash", role: .destructive) { accountRemoval = entry }
+                          .disabled(store.accountHistory.deleting)
+                      }
+                    }
                 }
               }
             }
@@ -193,15 +275,18 @@ struct HistoryPage: View {
           }
         }
       }.padding(AppLayout.pageInset)
-    }.confirmationDialog("移除这条本机观看记录？", isPresented: Binding(
+    }.modifier(AccountHistoryRemoval(entry: $accountRemoval, history: store.accountHistory, api: store.api))
+      .confirmationDialog("移除这条本机观看记录？", isPresented: Binding(
       get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { entry in
         Button("移除本机记录", role: .destructive) {
           store.history.removeAll { $0.video.bvid == entry.video.bvid &&
             ($0.accountID == nil || $0.accountID == "guest" || $0.accountID == store.api.cookies["DedeUserID"]) }
           store.persistHistory()
         }
-      }.task(id: source + "\(store.account?.mid ?? 0)") {
-      if source == "account" { await store.accountHistory.loadIfNeeded(api: store.api) }
+      }.task(id: "\(source):\(store.account?.mid ?? 0):\(phase):\(store.showPlayer)") {
+      if source == "account", phase == .active, !store.showPlayer, store.api.signedIn {
+        await store.accountHistory.loadIfNeeded(api: store.api)
+      }
     }
   }
 }

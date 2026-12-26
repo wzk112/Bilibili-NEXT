@@ -13,10 +13,14 @@ struct MobileDynamics: View {
   @State private var generation = UUID()
   @State private var videoOnly = false
   @State private var loadedFeedID = ""
+  @State private var authors: [DynamicAuthor] = []
+  @State private var selectedAuthor: Int?
+  private var feedID: String { "\(store.account?.mid ?? 0):\(selectedAuthor ?? 0):\(videoOnly)" }
   private var videos: [Video] { Video.deduplicated(items.compactMap(\.video)) }
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 20) {
+        if store.account != nil && !authors.isEmpty { authorStrip }
         Picker("动态类型", selection: $videoOnly) {
           Text("全部").tag(false)
           Text("视频").tag(true)
@@ -28,15 +32,15 @@ struct MobileDynamics: View {
             Button("登录") { store.login() }.buttonStyle(.appGlassButton)
           }
         }
-        if store.account != nil && items.isEmpty && !busy && error == nil {
+        if store.account != nil && (videoOnly ? videos.isEmpty : items.isEmpty) && !busy && !hasMore && error == nil {
           ContentUnavailableView(
-            "暂无动态", systemImage: "person.2",
-            description: Text("关注 UP 主后，新动态会显示在这里。下拉可以刷新。"))
+            videoOnly ? "暂无视频动态" : "暂无动态", systemImage: "person.2",
+            description: Text("下拉可以刷新动态。"))
         }
         if videoOnly && !videos.isEmpty {
           MobileVideoGrid(videos: videos, store: store).accessibilityIdentifier("dynamic-video-grid")
         }
-        ForEach(videoOnly ? items.filter { $0.video == nil } : items) { entry in
+        ForEach(videoOnly ? [] : items) { entry in
           MobileDynamicCard(store: store, entry: entry).padding(16).background(
             .regularMaterial, in: .rect(cornerRadius: AppMetrics.panelRadius))
         }
@@ -44,7 +48,7 @@ struct MobileDynamics: View {
         if let error {
           MobileError(text: error) { Task { await load(reset: items.isEmpty || !hasMore) } }
         }
-        if !items.isEmpty && hasMore && !busy {
+        if !offset.isEmpty && hasMore && !busy && error == nil {
           Button("加载更多动态") { Task { await load() } }.buttonStyle(.appGlassButton)
         }
       }.padding(16).frame(maxWidth: videoOnly ? 1280 : 760).frame(maxWidth: .infinity)
@@ -55,12 +59,55 @@ struct MobileDynamics: View {
         Image(systemName: "square.and.pencil")
       }.accessibilityLabel("发布动态")
     }
-    .task(id: "\(store.account?.mid ?? 0):\(videoOnly)") { await load(reset: true) }.refreshable {
+    .onChange(of: store.account?.mid) { authors = []; selectedAuthor = nil }
+    .task(id: feedID) { await load(reset: true) }
+    .task(id: store.account?.mid) { await loadAuthors() }
+    .refreshable {
+      async let refreshAuthors: Void = loadAuthors()
       await load(reset: true)
+      await refreshAuthors
     }
     .sheet(isPresented: $composing) {
       MobileDynamicComposer(store: store, draft: draft) { Task { await load(reset: true) } }
     }
+  }
+  @ViewBuilder private var authorStrip: some View {
+    ScrollView(.horizontal) {
+      LazyHStack(spacing: 12) {
+        ForEach(authors) { author in
+          let selected = selectedAuthor == author.id
+          Button {
+            selectedAuthor = selected ? nil : author.id
+          } label: {
+            VStack(spacing: 6) {
+              MobileAvatar(url: author.person.face).frame(width: 48, height: 48)
+                .padding(3).overlay { Circle().stroke(selected ? biliPink : .clear, lineWidth: 2) }
+                .overlay(alignment: .topTrailing) {
+                  if author.hasUpdate { Circle().fill(.red).frame(width: 10, height: 10).padding(2) }
+                }
+              Text(author.person.name).font(.caption).lineLimit(1).frame(width: 64)
+            }.contentShape(.rect)
+          }.buttonStyle(.plain)
+            .accessibilityLabel(author.person.name)
+            .accessibilityValue(author.hasUpdate ? "有新动态" : "")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("dynamic-author-\(author.id)")
+        }
+      }
+    }.scrollIndicators(.hidden)
+    if selectedAuthor != nil {
+      Button("查看全部关注动态", systemImage: "chevron.backward") { selectedAuthor = nil }
+        .font(.subheadline)
+    }
+  }
+  private func loadAuthors() async {
+    guard let owner = store.account?.mid else { return }
+    // The portal is optional. Missing update flags never imply unread posts.
+    guard let data = try? await store.api.request("/x/polymer/web-dynamic/v1/portal", ["up_list_more": "1"]),
+      !Task.isCancelled, owner == store.account?.mid else { return }
+    let next = DynamicAuthor.parse(data)
+    if let selectedAuthor, !next.contains(where: { $0.id == selectedAuthor }) { self.selectedAuthor = nil }
+    authors = next
   }
   private func load(reset: Bool = false) async {
     guard store.account != nil else {
@@ -76,7 +123,7 @@ struct MobileDynamics: View {
       generation = UUID()
       busy = false
       hasMore = true
-      let key = "\(store.account?.mid ?? 0):\(videoOnly)"
+      let key = feedID
       if loadedFeedID != key {
         items = []
         offset = ""
@@ -85,19 +132,23 @@ struct MobileDynamics: View {
     }
     guard !busy, hasMore else { return }
     let token = generation
+    let requestedFeed = feedID
     busy = true
     error = nil
     defer { if token == generation { busy = false } }
     do {
-      let data = try await store.api.request(
-        "/x/polymer/web-dynamic/v1/feed/all",
-        [
-          "type": videoOnly ? "video" : "all", "offset": reset ? "" : offset,
-          "timezone_offset": String(-TimeZone.current.secondsFromGMT() / 60),
-          "features": "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote",
-        ])
+      var query = [
+        "offset": reset ? "" : offset,
+        "timezone_offset": String(-TimeZone.current.secondsFromGMT() / 60),
+        "features": "itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote",
+      ]
+      if let selectedAuthor { query["host_mid"] = String(selectedAuthor) }
+      else { query["type"] = videoOnly ? "video" : "all" }
+      let path = selectedAuthor == nil ? "/x/polymer/web-dynamic/v1/feed/all" : "/x/polymer/web-dynamic/v1/feed/space"
+      let data = try await store.api.request(path, query)
       try Task.checkCancellation()
-      guard token == generation else { return }
+      guard token == generation, feedID == requestedFeed else { return }
+      if let index = authors.firstIndex(where: { $0.id == selectedAuthor }) { authors[index].hasUpdate = false }
       let rows = (data["items"] as? [[String: Any]] ?? []).compactMap(DynamicEntry.parse)
       var ids = Set(reset ? [] : items.map(\.id))
       let additions = rows.filter { ids.insert($0.id).inserted }

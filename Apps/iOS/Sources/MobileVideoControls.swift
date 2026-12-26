@@ -24,8 +24,8 @@ import os
     guard let pending else { return }
     request(pending.0, reportFailure: pending.1)
   }
-  func restore() {
-    guard let previous else { return }
+  @discardableResult func restore() -> UIInterfaceOrientation? {
+    guard let previous else { return nil }
     self.previous = nil
     let mask: UIInterfaceOrientationMask
     switch previous {
@@ -35,6 +35,15 @@ import os
     default: mask = .allButUpsideDown
     }
     request(mask, reportFailure: false)
+    return previous
+  }
+  func waitForRotation(landscape: Bool) async {
+    let deadline = ContinuousClock.now + .seconds(1.5)
+    while ContinuousClock.now < deadline && error == nil {
+      if (landscape ? interfaceOrientation.isLandscape : interfaceOrientation.isPortrait),
+        window?.rootViewController?.transitionCoordinator == nil { break }
+      do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+    }
   }
   private func request(_ mask: UIInterfaceOrientationMask, reportFailure: Bool) {
     requestID = UUID()
@@ -111,6 +120,7 @@ struct MobileVideoPlayer: View {
   var inlineVideoWidth: CGFloat? = nil
   @State private var fullscreen = false
   @State private var enteringFullscreen = false
+  @State private var exitingFullscreen = false
   @State private var automaticFullscreen = false
   @State private var onScreen = false
   @State private var checkedInitialOrientation = false
@@ -148,13 +158,7 @@ struct MobileVideoPlayer: View {
     .task(id: enteringFullscreen) {
       guard enteringFullscreen else { return }
       orientation.landscape()
-      let deadline = ContinuousClock.now + .seconds(1.5)
-      // Wait for the window rotation before switching to the fullscreen surface.
-      while ContinuousClock.now < deadline && orientation.error == nil {
-        if orientation.interfaceOrientation.isLandscape,
-          orientation.window?.rootViewController?.transitionCoordinator == nil { break }
-        do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
-      }
+      await orientation.waitForRotation(landscape: true)
       guard !Task.isCancelled, onScreen, store.showPlayer else { return }
       var transaction = Transaction()
       transaction.disablesAnimations = true
@@ -175,7 +179,8 @@ struct MobileVideoPlayer: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
       // iPad rotation and multitasking resize the inline player; fullscreen is explicit.
-      guard UIDevice.current.userInterfaceIdiom == .phone, !columns, !expandedPhoneWindow else { return }
+      guard UIDevice.current.userInterfaceIdiom == .phone, !columns, !expandedPhoneWindow,
+        !exitingFullscreen, orientation.window?.windowScene?.activationState == .foregroundActive else { return }
       let device = UIDevice.current.orientation
       store.orientationDiagnostics = ["device": String(device.rawValue), "onScreen": String(onScreen), "showPlayer": String(store.showPlayer)]
       if device.isPortrait {
@@ -190,6 +195,7 @@ struct MobileVideoPlayer: View {
     .onChange(of: store.showPlayer) {
       if !store.showPlayer {
         enteringFullscreen = false
+        exitingFullscreen = false
         fullscreen = false
       }
     }
@@ -197,6 +203,7 @@ struct MobileVideoPlayer: View {
       orientation.resumePendingRequest()
     }
     .fullScreenCover(isPresented: $fullscreen, onDismiss: {
+      exitingFullscreen = false
       store.playback.endTemporarySpeed()
       orientation.restore()
     }) {
@@ -204,8 +211,25 @@ struct MobileVideoPlayer: View {
         MobileVideoSurface(store: store, fullscreen: true) {
           suppressAutomaticFullscreen = true
           automaticFullscreen = false
-          fullscreen = false
+          exitingFullscreen = true
         }.frame(width: geometry.size.width, height: geometry.size.height)
+      }
+      .background(MobilePlayerWindowReader(orientation: orientation))
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        if !exitingFullscreen && !automaticFullscreen && !orientation.interfaceOrientation.isLandscape {
+          orientation.landscape()
+        }
+      }
+      .task(id: exitingFullscreen) {
+        guard exitingFullscreen else { return }
+        // Keep the video covering the page until the original window orientation is back.
+        if let previous = orientation.restore(), previous.isPortrait {
+          await orientation.waitForRotation(landscape: false)
+        }
+        guard !Task.isCancelled, exitingFullscreen else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { fullscreen = false }
       }
       .background(Color.black.ignoresSafeArea()).statusBarHidden()
       .alert("无法调整屏幕方向", isPresented: Binding(get: { orientation.error != nil }, set: { if !$0 { orientation.error = nil } })) {
@@ -403,7 +427,7 @@ private struct MobileProgressSlider: UIViewRepresentable {
     control.isEnabled = duration > 0
     let maximum = Float(max(1, duration))
     if control.maximumValue != maximum { control.maximumValue = maximum }
-    if !control.isTracking { control.value = Float(value) }
+    if !control.isTracking && !context.coordinator.dragging { control.value = Float(value) }
     control.accessibilityValue = clock(value)
   }
 
@@ -416,14 +440,24 @@ private struct MobileProgressSlider: UIViewRepresentable {
 
   @MainActor final class Coordinator: NSObject {
     var slider: MobileProgressSlider
+    private(set) var dragging = false
     init(slider: MobileProgressSlider) { self.slider = slider }
 
-    @objc func started(_ control: UISlider) { slider.onPreview(Double(control.value)) }
+    @objc func started(_ control: UISlider) {
+      dragging = true
+      slider.onPreview(Double(control.value))
+    }
     @objc func changed(_ control: UISlider) {
-      if control.isTracking { slider.onPreview(Double(control.value)) }
+      if dragging || control.isTracking { slider.onPreview(Double(control.value)) }
       else { slider.onFinish(Double(control.value)) }
     }
-    @objc func finished(_ control: UISlider) { slider.onFinish(Double(control.value)) }
-    @objc func cancelled() { slider.onFinish(nil) }
+    @objc func finished(_ control: UISlider) {
+      dragging = false
+      slider.onFinish(Double(control.value))
+    }
+    @objc func cancelled() {
+      dragging = false
+      slider.onFinish(nil)
+    }
   }
 }

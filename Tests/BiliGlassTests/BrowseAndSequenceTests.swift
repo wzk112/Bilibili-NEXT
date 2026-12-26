@@ -103,6 +103,16 @@ struct PlaybackSequenceTests {
     defaults.set("NO", forKey: "showRecommended")
     #expect(!BrowsePreferences(defaults: defaults).allows(.recommend))
   }
+  @Test func hidingPhoneLibraryKeepsLinksAndRoutesStartupThroughAccount() {
+    var preferences = BrowsePreferences(recommended: true, popular: true, start: "favorites",
+      hidden: "", order: "", showPhoneLibraryTab: false)
+    #expect(preferences.phoneTabs == [0, 1, 2, 4])
+    #expect(preferences.resolvedStart == .favorites && preferences.phoneStartTab == 4)
+    #expect(preferences.visible.filter(\.isLibrary).count == 4)
+    preferences.hidden.insert(.profile)
+    #expect(preferences.phoneTabs == [0, 1, 2, 3, 4])
+    #expect(preferences.phoneStartTab == 3)
+  }
   @Test func sidebarRoundTripKeepsFeedPaginationAndPosition() {
     let store = Store()
     store.destination = .popular

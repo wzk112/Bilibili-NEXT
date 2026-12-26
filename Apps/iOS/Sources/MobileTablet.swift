@@ -81,6 +81,7 @@ struct MobileTabletRoot: View {
     _selection = State(initialValue: TabletDestination(rawValue: store.browseDestination.title) ?? .recommend)
   }
   private var navigation = NavigationCustomization()
+  private var glass = MobileGlassPreference()
   @State private var search = ""
   @State private var submittedSearch = ""
   @State private var showingSidebar = false
@@ -93,9 +94,14 @@ struct MobileTabletRoot: View {
   var body: some View {
     GeometryReader { geometry in
       let expanded = geometry.size.width >= 900 && !textSize.isAccessibilitySize
-      let sidebarVisible = expanded && !sidebarCollapsed && !playing
-      HStack(alignment: .top, spacing: sidebarVisible ? 20 : 0) {
-        if sidebarVisible { sidebar.frame(width: 224) }
+      let margin: CGFloat = expanded ? 20 : 12
+      let sidebarWidth: CGFloat = 224
+      let gap: CGFloat = 20
+      let usesSidebar = expanded && !sidebarCollapsed
+      let sidebarVisible = usesSidebar && !playing
+      let browseWidth = geometry.size.width - margin * 2 - (usesSidebar ? sidebarWidth + gap : 0)
+      HStack(alignment: .top, spacing: sidebarVisible ? gap : 0) {
+        if sidebarVisible { sidebar.frame(width: sidebarWidth) }
         VStack(spacing: 16) {
           topbar(expanded: expanded)
           ZStack {
@@ -103,6 +109,8 @@ struct MobileTabletRoot: View {
             // NavigationPath cannot clear. A sidebar action replaces the whole
             // stack, including reselecting the currently active destination.
             NavigationStack { destination }
+              // Don't reflow the hidden feed twice when the player takes over the sidebar.
+              .frame(width: max(0, browseWidth))
               .id(navigationRevision).interfaceTransition()
               .opacity(playing ? 0 : 1).allowsHitTesting(!playing).accessibilityHidden(playing)
             if playing { MobilePlayerPage(store: store).transition(.opacity) }
@@ -121,7 +129,7 @@ struct MobileTabletRoot: View {
             }.interfaceAnimation(store.isPlaybackOpen && !store.showPlayer)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      }.padding(expanded ? 20 : 12)
+      }.padding(margin)
         .background(backdrop.ignoresSafeArea())
         .sheet(
           isPresented: $showingSidebar,
@@ -175,7 +183,7 @@ struct MobileTabletRoot: View {
         Text("Bilibili NEXT").font(.headline)
         Spacer(minLength: 0)
       }.padding(.horizontal, 18).frame(height: 68)
-        .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius)).padding(.horizontal, 8)
+        .appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius)).padding(.horizontal, 8)
       // Glass backgrounds remain outside every scroll viewport, so their
       // shadows are never flattened/cropped into a rectangular tint.
       ViewThatFits(in: .vertical) {
@@ -230,7 +238,7 @@ struct MobileTabletRoot: View {
         }.scrollIndicators(.hidden).scrollEdgeEffectHidden()
           .accessibilityIdentifier("tablet-navigation-scroll-" + key)
       } else { navigationRows(items) }
-    }.padding(12).appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
+    }.padding(12).appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius))
   }
 
   private func navigationRows(_ items: [TabletDestination]) -> some View {
@@ -240,7 +248,7 @@ struct MobileTabletRoot: View {
         } label: {
           HStack(spacing: 10) {
             Image(systemName: item.symbol).frame(width: 20)
-            Text(item.rawValue)
+            Text(item.rawValue).fontWeight(selection == item ? .semibold : .regular)
             if item == .messages { MessageUnreadBadge(count: store.messageUnread.counts.total) }
             Spacer(minLength: 0)
           }.font(.subheadline).padding(.horizontal, 12).padding(.vertical, 11)
@@ -281,7 +289,7 @@ struct MobileTabletRoot: View {
         Image(systemName: "gearshape").frame(width: 44, height: 44)
       }.accessibilityLabel("设置").accessibilityIdentifier("tablet-settings")
     }.padding(.horizontal, 12).frame(minHeight: 68)
-      .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
+      .appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius))
   }
 
   @ViewBuilder private var destination: some View {

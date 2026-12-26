@@ -44,6 +44,9 @@ struct OfficialWebPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
+        if state.canGoBack {
+          Button("返回") { state.webView?.goBack() }.buttonStyle(.appGlassButton)
+        }
         Text(target.title).font(.headline)
         Spacer()
         if state.loading { ProgressView().controlSize(.small) }

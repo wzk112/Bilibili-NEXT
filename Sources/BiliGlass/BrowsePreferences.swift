@@ -57,7 +57,8 @@ struct SettingsTransfer: FileDocument, Codable {
   private static let switchKeys = ["interfaceAnimations", "autoLoadMore", "refreshHomeOnReturn",
     "autoPlay", "autoPlayParts", "autoPlayNext", "rememberPosition", "showRelatedVideos",
     "danmakuEnabled", "continuePlaybackOnReturn", "automaticPictureInPicture",
-    "showNavigationMiniPlayer", "showScrollMiniPlayer", "compactDesktopFeed"]
+    "showNavigationMiniPlayer", "keepAudioWithoutMiniPlayer", "showScrollMiniPlayer",
+    "compactDesktopFeed", "showPhoneLibraryTab"]
   private static let stringChoices: [String: Set<String>] = [
     "appearance": ["system", "light", "dark"], "videoCodecPreference": ["auto", "av1", "hevc"],
     "glassStyle": ["clear", "regular"], "appTheme": ["original", "light", "dark", "system"],
@@ -167,6 +168,7 @@ enum StartPage: String, CaseIterable, Identifiable {
 }
 
 struct BrowsePreferences: Equatable {
+  var showPhoneLibraryTab: Bool
   var showRecommended: Bool
   var showPopular: Bool
   var start: StartPage
@@ -177,9 +179,11 @@ struct BrowsePreferences: Equatable {
       popular: defaults.object(forKey: "showPopular") == nil || defaults.bool(forKey: "showPopular"),
       start: defaults.string(forKey: "startPage") ?? "recommend",
       hidden: defaults.string(forKey: "hiddenNavigationItems") ?? "",
-      order: defaults.string(forKey: "navigationItemOrder") ?? "")
+      order: defaults.string(forKey: "navigationItemOrder") ?? "",
+      showPhoneLibraryTab: defaults.object(forKey: "showPhoneLibraryTab") == nil || defaults.bool(forKey: "showPhoneLibraryTab"))
   }
-  init(recommended: Bool, popular: Bool, start: String, hidden: String, order: String) {
+  init(recommended: Bool, popular: Bool, start: String, hidden: String, order: String, showPhoneLibraryTab: Bool = true) {
+    self.showPhoneLibraryTab = showPhoneLibraryTab
     showRecommended = recommended; showPopular = popular
     self.start = StartPage(rawValue: start) ?? .recommend
     self.hidden = Set(hidden.split(separator: ",").compactMap { StartPage(rawValue: String($0)) })
@@ -203,9 +207,15 @@ struct BrowsePreferences: Equatable {
     return items
   }
   #endif
+  // Keep library links reachable when the account tab only shows Settings.
+  var usesLibraryTab: Bool { showPhoneLibraryTab || !allows(.profile) }
+  func phoneTab(for page: StartPage) -> Int {
+    page.isLibrary && !usesLibraryTab ? StartPage.profile.phoneTab : page.phoneTab
+  }
+  var phoneStartTab: Int { phoneTab(for: resolvedStart) }
   var phoneTabs: [Int] {
     var seen = Set<Int>()
-    return (visible.map(\.phoneTab) + [4]).filter { seen.insert($0).inserted }
+    return (visible.map(\.phoneTab) + [4]).filter { ($0 != 3 || usesLibraryTab) && seen.insert($0).inserted }
   }
   // Corrupt/imported preferences must still leave a reachable page.
   var resolvedStart: StartPage { allows(start) ? start : allows(.history) ? .history : visible.first ?? .profile }
@@ -213,13 +223,15 @@ struct BrowsePreferences: Equatable {
 
 /// Shared observable preferences keep every navigation surface in sync immediately.
 struct NavigationCustomization: DynamicProperty {
+  @AppStorage("showPhoneLibraryTab") var showPhoneLibraryTab = true
   @AppStorage("showRecommended") var recommended = true
   @AppStorage("showPopular") var popular = true
   @AppStorage("startPage") var start = StartPage.recommend.rawValue
   @AppStorage("hiddenNavigationItems") var hidden = ""
   @AppStorage("navigationItemOrder") var order = ""
   var preferences: BrowsePreferences {
-    BrowsePreferences(recommended: recommended, popular: popular, start: start, hidden: hidden, order: order)
+    BrowsePreferences(recommended: recommended, popular: popular, start: start, hidden: hidden, order: order,
+      showPhoneLibraryTab: showPhoneLibraryTab)
   }
   func setVisible(_ page: StartPage, _ visible: Bool) {
     var items = preferences.hidden
@@ -241,6 +253,7 @@ struct NavigationCustomization: DynamicProperty {
   }
   func reset() {
     recommended = true; popular = true; hidden = ""; order = ""; start = "recommend"
+    showPhoneLibraryTab = true
   }
 }
 
@@ -272,6 +285,17 @@ struct BrowsePreferenceFields: View {
     Toggle("返回首页时自动刷新", isOn: $refresh).accessibilityIdentifier("refresh-home-on-return")
     Text("关闭时保留推荐列表和浏览位置；开启后返回推荐首页会刷新并回到顶部。热门和分区不受影响。")
       .font(.caption).foregroundStyle(.secondary)
+    #if os(iOS)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      Toggle("底栏显示资料库", isOn: navigation.$showPhoneLibraryTab)
+        .disabled(!navigation.preferences.allows(.profile))
+        .accessibilityIdentifier("show-phone-library-tab")
+      Text(navigation.preferences.allows(.profile)
+        ? "隐藏后仍可从「我的」进入观看记录、收藏、稍后再看和下载。"
+        : "已隐藏「我的」，底栏会保留资料库入口。")
+        .font(.caption).foregroundStyle(.secondary)
+    }
+    #endif
     DisclosureGroup("自定义导航项目") {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(customizablePages) { page in
@@ -318,12 +342,14 @@ struct BrowsePreferenceFields: View {
 struct RememberedScroll: ViewModifier {
   @Bindable var memory: BrowsePosition
   var tracking = true
+  var scrollingChanged: ((Bool) -> Void)? = nil
   @State private var position = ScrollPosition(y: 0)
   @State private var userScrolling = false
   func body(content: Content) -> some View {
     content.scrollPosition($position)
       .onScrollPhaseChange { _, phase in
         userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+        scrollingChanged?(phase != .idle)
       }
       .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.contentOffset.y + $0.contentInsets.top) } action: { _, y in
         if tracking && userScrolling { memory.offset = y }

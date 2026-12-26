@@ -29,6 +29,7 @@ struct PreferencesView: View {
   @AppStorage("syncWatchHistory") private var syncWatchHistory = true
   @AppStorage("autoPlay") private var autoPlay = true
   @AppStorage("showNavigationMiniPlayer") private var navigationMiniPlayer = true
+  @AppStorage("keepAudioWithoutMiniPlayer") private var keepAudioWithoutMiniPlayer = false
   @AppStorage("showScrollMiniPlayer") private var scrollMiniPlayer = true
   @AppStorage("showRelatedVideos") private var showRelatedVideos = true
   @AppStorage("compactDesktopFeed") private var compactFeed = false
@@ -138,10 +139,13 @@ struct PreferencesView: View {
           .font(.caption).foregroundStyle(.secondary)
         toggleRow("打开视频后自动播放", value: $autoPlay)
         toggleRow("切换页面时显示小窗", value: $navigationMiniPlayer)
+        if !navigationMiniPlayer {
+          toggleRow("不显示小窗时继续播放音频", value: $keepAudioWithoutMiniPlayer)
+          Text("两项都关闭时，返回列表或切换栏目会保存进度并停止视频。系统画中画不受影响。")
+            .font(.caption).foregroundStyle(.secondary)
+        }
         toggleRow("向下浏览播放页时显示小窗", value: $scrollMiniPlayer)
         toggleRow("显示相关推荐", value: $showRelatedVideos)
-        Text("关闭小窗只隐藏画面，音频继续播放；可从“正在播放”返回播放器或暂停。")
-          .font(.caption).foregroundStyle(.secondary)
         toggleRow("分 P 自动连播", value: $autoParts)
         toggleRow("合集与播放列表自动连播", value: $autoNext)
         toggleRow("记住观看位置", value: $rememberPosition)

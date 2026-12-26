@@ -55,14 +55,14 @@ struct GuidePage: Identifiable {
 }
 
 enum GuideContent {
-  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.14"
+  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.15"
   // Increment only when guide content changes, not on every build.
-  static let revision = "2026-11-30-release-1.1.14"
+  static let revision = "2026-12-27-release-1.1.15"
   static let tutorial: [GuidePage] = [
     .init(id: "account", title: "登录与账号", location: "左下角个人中心 → 账户信息", symbol: "person.crop.circle", paragraphs: [
       "点击“登录”，用哔哩哔哩 App 扫描二维码，并在手机上确认。同一次扫码会完成浏览与互动所需的登录，凭证保存在本机钥匙串。",
       "从旧版升级后，如果提示更新登录，点击“重新登录”即可。取消扫码会保留原登录；扫码本身不会投币。",
-      "个人中心提供消息、记录、收藏、稍后再看和下载；账户信息中可以管理黑名单、重新登录或退出登录。未登录时可以浏览公开内容，账号功能和部分清晰度需要登录。"]),
+      "个人中心提供消息、记录、收藏、稍后再看、下载和课堂；账户信息中可以管理黑名单、重新登录或退出登录。未登录时可以浏览公开内容，账号功能和部分清晰度需要登录。"]),
     .init(id: "browse", title: "浏览与搜索", location: "左侧浏览菜单 · 顶部搜索框", symbol: "magnifyingglass", paragraphs: [
       "推荐、热门、分区和关注动态分别提供视频列表。输入关键词搜索视频或用户，也可以粘贴 BV 号或视频链接直接打开。搜索页可调整排序、时长和时间范围。",
       "列表向下滚动时自动加载下一页。可以在“设置 → 外观与交互”关闭自动加载，改用“加载更多”按钮。加载失败时可在原位置重试。",
@@ -76,7 +76,7 @@ enum GuideContent {
       "⌘F 聚焦搜索框，⌘R 刷新当前列表或重试播放。输入文字时不会触发播放快捷键。",
       "“设置 → 播放与网络”可开启自动播放、记住观看位置和账号观看进度同步。"], settingsTab: 1),
     .init(id: "queue", title: "迷你播放器与播放队列", location: "右下角正在播放 · 播放页队列", symbol: "pip", paragraphs: [
-      "播放中切换到其他页面，右下角会显示玻璃迷你播放器。可以暂停、继续或返回播放页，返回后保留当前进度。关闭迷你播放器会停止播放。",
+      "播放时切换页面，默认显示迷你播放器。关闭导航小窗后，返回列表会停止播放。若希望继续听声音，可在设置中开启“不显示小窗时继续播放音频”。",
       "播放页也可打开系统画中画。视频卡片可加入播放队列；队列支持切换条目、移除和清空，播放页可设置自动播放下一条或单曲循环。",
       "视频下方提供相关推荐、合集与分集入口，具体内容以视频返回的信息为准。"]),
     .init(id: "actions", title: "点赞、投币、收藏与分享", location: "播放页互动栏", symbol: "hand.thumbsup", paragraphs: [
@@ -91,7 +91,7 @@ enum GuideContent {
       "可开关弹幕、发送弹幕及打开弹幕列表。设置提供透明度、区域、字号、滚动时长、重复合并与屏蔽规则。",
       "支持普通滚动、反向、顶部、底部、高级定位和 BAS 弹幕；旧式可执行代码弹幕不支持，复杂作品可能存在兼容差异。",
       "人物防挡默认关闭，开启后在本机识别人像，会增加处理开销。离线播放可读取随视频保存的弹幕；表情图片目前显示静态帧。"], settingsTab: 2),
-    .init(id: "library", title: "观看记录与资料库", location: "左侧资料库菜单", symbol: "books.vertical", paragraphs: [
+    .init(id: "library", title: "观看记录与资料库", location: "左下角个人中心", symbol: "books.vertical", paragraphs: [
       "观看记录可切换账号历史和本机记录，重新打开视频可恢复各分集的位置。“设置 → 播放与网络”可关闭向账号同步新进度。",
       "收藏页可切换收藏夹、筛选视频和管理收藏内容。稍后再看用于保存待看的视频，可移除已不需要的条目。",
       "个人主页可查看投稿、动态和收藏，并管理关注关系。更多页面提供黑名单管理及创作中心、番剧、直播的官网入口。"]),
@@ -113,6 +113,11 @@ enum GuideContent {
       "使用指南和更新说明会在首次安装或对应版本首次打开时展示一次。之后可从“帮助”菜单或“设置 → 关于”重新打开。"], settingsTab: 0)
   ]
   static let currentUpdates: [GuidePage] = [
+    .init(id: "update-1115-browse", title: "首页浏览与播放返回", location: "macOS 1.1.15 / iOS 0.1.12", symbol: "rectangle.grid.2x2", paragraphs: [
+      "Mac 首页调整了侧栏、搜索框和视频卡片的间距。滚动期间暂停悬停预览，封面按显示尺寸解码。",
+      "从相关推荐进入新视频后，点左箭头返回上一个视频，点旁边的网格按钮回到列表。个人中心新增课堂入口。",
+      "观看记录里可以查看收藏标记，右键可删除单条账号记录。本机记录单独保留。",
+      "手机和平板可从历史记录接着播放。首页可以直接切换列数，动态页可以按 UP 主筛选。"]),
     .init(id: "update-1114-playback-and-comments", title: "评论分页与播放恢复", location: "macOS 1.1.14 / iOS 0.1.11", symbol: "play.rectangle", paragraphs: [
       "修复评论下一页请求的游标编码。签名密钥更新后可以自动重试本次读取。",
       "iPhone 和 iPad 从后台返回时保留暂停状态，继续播放时恢复音频会话。",

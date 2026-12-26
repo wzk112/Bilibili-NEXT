@@ -310,6 +310,11 @@ struct WebTarget: Identifiable {
       }
     }
   }
+  func openHistory(_ entry: AccountHistoryEntry) {
+    let visit = MobileVideoVisit(bvid: entry.video.bvid, cid: entry.cid > 0 ? entry.cid : nil)
+    visit.historyEntry = entry
+    beginVisit(visit)
+  }
   func open(_ bvid: String, initialCID: Int? = nil) {
     if showPlayer, let current = playerNavigation.current,
       current.bvid == bvid, initialCID == nil || initialCID == playback.selectedCID
@@ -383,7 +388,8 @@ struct WebTarget: Identifiable {
       #endif
       playback.open(visit.bvid, api: api, quality: diagnosticQuality, initialCID: visit.cid, restoring: visit.resume) {
         [weak self] cid in
-        self?.position(visit.bvid, cid: cid) ?? 0
+        guard let self else { return 0 }
+        return visit.initialPosition(for: cid, store: self)
       }
     }
   }

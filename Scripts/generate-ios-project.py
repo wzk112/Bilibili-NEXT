@@ -61,6 +61,8 @@ for config in ['Debug','Release']:
     for scope, values in [('project',project_settings),('target',target_settings)]:
         values = dict(values)
         if config == 'Debug':
+            if scope == 'project':
+                values['ONLY_ACTIVE_ARCH'] = 'YES'
             values.update({'SWIFT_OPTIMIZATION_LEVEL':'-Onone', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS':'DEBUG $(inherited)', 'DEBUG_INFORMATION_FORMAT':'dwarf'})
         else:
             values.update({'SWIFT_OPTIMIZATION_LEVEL':'-O', 'DEBUG_INFORMATION_FORMAT':'dwarf-with-dsym'})

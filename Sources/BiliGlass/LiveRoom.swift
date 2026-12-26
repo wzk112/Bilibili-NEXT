@@ -670,7 +670,7 @@ struct CatalogLivePlayer: View {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 10) {
             ForEach(model.messages) { message in
-              (Text(message.name + "：").foregroundColor(.secondary) + Text(message.text))
+              Text("\(Text(message.name + "：").foregroundColor(.secondary))\(message.text)")
                 .font(.callout).frame(maxWidth: .infinity, alignment: .leading).id(message.id)
             }
           }

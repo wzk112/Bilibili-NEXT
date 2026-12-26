@@ -24,6 +24,8 @@ import SwiftUI
   private(set) var position = 0.0
   private(set) var comments: [Danmaku] = []
   @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var scrolling = false
+  @ObservationIgnored private var deferredHover: Video?
   @ObservationIgnored private var commentTask: Task<Void, Never>?
   @ObservationIgnored private var source: CoverPreviewSource?
   @ObservationIgnored private var timeObserver: Any?
@@ -82,7 +84,18 @@ import SwiftUI
     })
   }
 
+  func setScrolling(_ value: Bool) {
+    guard scrolling != value else { return }
+    scrolling = value
+    if value { stop() }
+    else if let video = deferredHover {
+      deferredHover = nil
+      hover(video)
+    }
+  }
+
   func hover(_ video: Video) {
+    if scrolling { deferredHover = video; return }
     guard hoveredID != video.bvid else { return }
     stop()
     hoveredID = video.bvid
@@ -132,10 +145,13 @@ import SwiftUI
   }
 
   func stop(videoID: String? = nil) {
+    if videoID == nil || deferredHover?.bvid == videoID { deferredHover = nil }
     if let videoID, videoID != hoveredID { return }
+    guard hoveredID != nil || activeID != nil else { return }
     identity = UUID(); hoveredID = nil; activeID = nil; ready = false; frameReady = false
     task?.cancel(); task = nil; commentTask?.cancel(); commentTask = nil
-    statusObservation = nil; player.pause(); player.replaceCurrentItem(with: nil)
+    statusObservation = nil
+    if player.currentItem != nil { player.pause(); player.replaceCurrentItem(with: nil) }
     source?.stop(); source = nil
     comments = []; position = 0; seeking = false
   }

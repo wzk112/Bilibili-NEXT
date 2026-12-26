@@ -105,9 +105,24 @@ private struct FeedSnapshot: Codable {
   var account: Account?
   var showLogin = false
   var showPlayer = false
+  private struct VideoVisit {
+    let bvid: String
+    let cid: Int
+    let resume: PlaybackResume
+    let queue: [PlaybackQueueItem]
+    let title: String
+    let download: SavedDownload?
+  }
+  private var previousVideos: [VideoVisit] = []
+  private var currentDownload: SavedDownload?
+  var canReturnToVideo: Bool { !previousVideos.isEmpty }
+  private let navigationDefaults: UserDefaults
+  private var navigationMiniPlayerEnabled: Bool {
+    navigationDefaults.object(forKey: "showNavigationMiniPlayer") as? Bool ?? true
+  }
   var isPlaybackOpen = false
   var showsMiniPlayer: Bool {
-    (UserDefaults.standard.object(forKey: "showNavigationMiniPlayer") as? Bool ?? true)
+    navigationMiniPlayerEnabled
       && isPlaybackOpen && !showPlayer && !isAnyFullscreen && !playback.pictureInPicture.isPresented
   }
   var isAnyFullscreen: Bool {
@@ -137,7 +152,8 @@ private struct FeedSnapshot: Codable {
       + "|\(activeQuery.isEmpty ? "" : String(describing: searchOptions))|\(libraryQuery)"
   }
   private var feedOwner: String { api.cookies["DedeUserID"] ?? "guest" }
-  init(api: API? = nil) {
+  init(api: API? = nil, navigationDefaults: UserDefaults = .standard) {
+    self.navigationDefaults = navigationDefaults
     self.api = api ?? API(loadCredentials: false)
     guide.store = self
     destination = Destination(rawValue: BrowsePreferences().resolvedStart.title) ?? .recommend
@@ -236,14 +252,10 @@ private struct FeedSnapshot: Codable {
       return
     }
     videoActions.clear()
-    comments.stop()
-    danmaku.stop()
-    playback.personAvoidance.stop()
+    hidePlayer()
     navigationRevision += 1
     profileTarget = nil
     destination = .popular
-    showPlayer = false
-    playback.saveCurrentProgress()
     activeQuery = term
     videos = []
     searchUsers = []
@@ -255,7 +267,9 @@ private struct FeedSnapshot: Codable {
     activeQuery = ""
     reload()
   }
-  func openSaved(_ entry: SavedDownload) {
+  func openSaved(_ entry: SavedDownload, restoring: PlaybackResume? = nil) {
+    if restoring == nil { previousVideos.removeAll() }
+    currentDownload = entry
     isPlaybackOpen = true
     extras.reset(); playQueue = []; queueTitle = ""
     navigationRevision += 1
@@ -265,7 +279,7 @@ private struct FeedSnapshot: Codable {
     playerFocus += 1
     playback.focusPlayer()
     playback.openLocal(URL(fileURLWithPath: entry.path), video: entry.video, cid: entry.cid,
-      sidecar: entry.danmakuPath.map { URL(fileURLWithPath: $0) })
+      sidecar: entry.danmakuPath.map { URL(fileURLWithPath: $0) }, restoring: restoring)
     let token = playback.generation
     // Cached playback starts immediately; optional online metadata enables comments
     // and interactions without replacing the local media or requiring a connection.
@@ -316,16 +330,41 @@ private struct FeedSnapshot: Codable {
     navigationRevision += 1
     profileTarget = ProfileTarget(id: mid)
   }
-  func open(_ bvid: String, initialCID: Int? = nil, keepQueue: Bool = false, present: Bool = true, continuing: Bool = false) {
+  func openRelated(_ bvid: String) {
+    guard let current = playback.detail, showPlayer, isPlaybackOpen else { open(bvid); return }
+    guard current.video.bvid != bvid else { return }
+    let resume = playback.pendingResume ?? PlaybackResume(
+      position: playback.seekTargetSeconds ?? playback.positionSeconds, playing: playback.wantsPlayback)
+    previousVideos.append(VideoVisit(bvid: current.video.bvid, cid: playback.selectedCID,
+      resume: resume, queue: playQueue, title: queueTitle, download: currentDownload))
+    if previousVideos.count > 30 { previousVideos.removeFirst() }
+    playQueue = []; queueTitle = ""
+    open(bvid, keepQueue: true)
+  }
+  func goBackFromVideo() {
+    guard let previous = previousVideos.popLast() else { leavePlayer(); return }
+    if let saved = previous.download {
+      openSaved(saved, restoring: previous.resume)
+    } else {
+      open(previous.bvid, initialCID: previous.cid, keepQueue: true, restoring: previous.resume)
+    }
+    playQueue = previous.queue
+    queueTitle = previous.title
+  }
+  func open(_ bvid: String, initialCID: Int? = nil, keepQueue: Bool = false, present: Bool = true,
+            continuing: Bool = false, restoring: PlaybackResume? = nil) {
     isPlaybackOpen = true
-    if !keepQueue { playQueue = []; queueTitle = "" }
+    currentDownload = nil
+    if !keepQueue { playQueue = []; queueTitle = ""; previousVideos.removeAll() }
     extras.reset()
     videoActions.clear()
     if present { navigationRevision += 1; profileTarget = nil }
     comments.stop()
     danmaku.stop()
     if present { showPlayer = true; playerFocus += 1; playback.focusPlayer() }
-    playback.open(bvid, api: api, initialCID: initialCID, restoring: continuing ? PlaybackResume(position: 0, playing: true) : nil) { [weak self] cid in self?.position(bvid, cid: cid) ?? 0 }
+    playback.open(bvid, api: api, initialCID: initialCID,
+      restoring: continuing ? PlaybackResume(position: 0, playing: true) : restoring
+    ) { [weak self] cid in self?.position(bvid, cid: cid) ?? 0 }
   }
   var currentQueue: [PlaybackQueueItem] {
     let parts = PlaybackSequence.parts(playback.detail)
@@ -362,14 +401,14 @@ private struct FeedSnapshot: Codable {
     }
   }
   func openHistory(_ entry: AccountHistoryEntry) {
+    previousVideos.removeAll(); currentDownload = nil
     isPlaybackOpen = true
     extras.reset(); playQueue = []; queueTitle = ""
     videoActions.clear(); navigationRevision += 1; profileTarget = nil
     comments.stop(); danmaku.stop(); showPlayer = true; playerFocus += 1
     playback.focusPlayer()
     playback.open(entry.video.bvid, api: api, initialCID: entry.cid) { [weak self] cid in
-      if entry.isLocal && entry.cid == 0 { return self?.position(entry.video.bvid, cid: cid) ?? 0 }
-      return cid == entry.cid ? Double(max(0, entry.progress)) : 0
+      entry.position(for: cid, localPosition: self?.position(entry.video.bvid, cid: cid) ?? 0)
     }
   }
   func position(_ bvid: String, cid: Int) -> Double {
@@ -413,11 +452,7 @@ private struct FeedSnapshot: Codable {
     activeQuery = ""
     query = ""
     videos = []
-    showPlayer = false
-    playback.saveCurrentProgress()
-    comments.stop()
-    danmaku.stop()
-    playback.personAvoidance.stop()
+    hidePlayer()
     if let cached = feedSnapshots[browseKey], cached.owner == feedOwner,
       !(dest == .recommend && UserDefaults.standard.bool(forKey: "refreshHomeOnReturn")) {
       videos = cached.items; page = cached.page; hasMore = cached.hasMore; error = nil
@@ -428,13 +463,23 @@ private struct FeedSnapshot: Codable {
     profileTarget = nil; navigationRevision += 1
     showPlayer = true; playerFocus += 1; playback.focusPlayer()
   }
-  func leavePlayer() {
-    navigationRevision += 1; showPlayer = false
+  private func hidePlayer() {
+    if isPlaybackOpen && !navigationMiniPlayerEnabled && !playback.pictureInPicture.isPresented
+        && !navigationDefaults.bool(forKey: "keepAudioWithoutMiniPlayer") {
+      closeMiniPlayer()
+      return
+    }
+    showPlayer = false
     playback.saveCurrentProgress(); playback.personAvoidance.stop()
     danmaku.stop(); comments.stop()
+  }
+  func leavePlayer() {
+    navigationRevision += 1
+    hidePlayer()
     if destination == .recommend && activeQuery.isEmpty && UserDefaults.standard.bool(forKey: "refreshHomeOnReturn") { reload() }
   }
   func closeMiniPlayer() {
+    previousVideos.removeAll(); currentDownload = nil
     playback.stop(); isPlaybackOpen = false; showPlayer = false
     danmaku.stop(); comments.stop(); videoActions.clear(); extras.reset()
     playQueue = []; queueTitle = ""
@@ -541,6 +586,7 @@ private struct FeedSnapshot: Codable {
     qrImage = nil
   }
   func logout() {
+    previousVideos.removeAll(); currentDownload = nil
     isPlaybackOpen = false
     extras.reset(); playQueue = []; queueTitle = ""; searchUsers = []; libraryQuery = ""
     blockedAuthors = []; reportTarget = nil; blockTarget = nil; danmakuReportTarget = nil

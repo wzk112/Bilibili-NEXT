@@ -3,6 +3,45 @@ import Testing
 @testable import BiliGlass
 
 @MainActor struct MiniPlayerSessionTests {
+  @Test func disabledMiniPlayerStopsOnReturnAndNavigationUnlessAudioWasRequested() throws {
+    let suite = "navigation-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(false, forKey: "showNavigationMiniPlayer")
+    let store = Store(navigationDefaults: defaults)
+    for keepAudio in [false, true] {
+      defaults.set(keepAudio, forKey: "keepAudioWithoutMiniPlayer")
+      for directReturn in [false, true] {
+        store.playback.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
+        store.isPlaybackOpen = true; store.showPlayer = true
+        if directReturn { store.leavePlayer() } else { store.navigate(.messages) }
+        #expect(!store.showPlayer && !store.showsMiniPlayer)
+        #expect(store.isPlaybackOpen == keepAudio)
+        #expect((store.playback.player.currentItem != nil) == keepAudio)
+        store.closeMiniPlayer()
+      }
+    }
+  }
+  @Test func relatedVideoBackRestoresPreviousQueueAndASeparateRootClearsTheStack() {
+    let store = Store()
+    defer { store.closeMiniPlayer() }
+    let video = Video(bvid: "previous", title: "A", cover: "", author: "", duration: 100, views: 0)
+    store.isPlaybackOpen = true; store.showPlayer = true
+    store.playback.detail = Detail(video: video, description: "", pages: [])
+    store.playback.selectedCID = 55
+    store.playQueue = [PlaybackQueueItem(bvid: "previous", cid: 55, title: "P2")]
+    store.queueTitle = "收藏"
+    store.openRelated("next")
+    #expect(store.canReturnToVideo && store.playQueue.isEmpty)
+    store.goBackFromVideo()
+    #expect(store.showPlayer && !store.canReturnToVideo)
+    #expect(store.playback.requestedBVID == "previous" && store.playQueue.first?.cid == 55)
+    #expect(store.queueTitle == "收藏")
+    store.playback.detail = Detail(video: video, description: "", pages: [])
+    store.openRelated("next")
+    store.open("another")
+    #expect(!store.canReturnToVideo)
+  }
   @Test func navigationAndReturnKeepTheSamePlaybackItem() {
     let store = Store()
     let item = AVPlayerItem(asset: AVMutableComposition())

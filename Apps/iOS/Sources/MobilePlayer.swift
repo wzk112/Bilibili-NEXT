@@ -59,7 +59,10 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     singleTap.require(toFail: doubleTap)
     surface.addGestureRecognizer(doubleTap)
     surface.addGestureRecognizer(singleTap)
-    surface.addSubview(context.coordinator.volumeView)
+    if fullscreen {
+      surface.addSubview(context.coordinator.volumeView)
+      context.coordinator.observeVolume()
+    }
     context.coordinator.onSwipeDown = onSwipeDown
     context.coordinator.onSingleTap = onSingleTap
     context.coordinator.onSeekPreview = onSeekPreview
@@ -140,6 +143,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
   }
   static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
     coordinator.ready = nil
+    coordinator.volumeObservation = nil
     coordinator.canvas.stop()
     coordinator.onSeekPreview = nil
     coordinator.cancelPan()
@@ -191,6 +195,32 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
     var onSeekPreview: ((Double?) -> Void)?
     var fullscreen = false
     let volumeView = MPVolumeView(frame: CGRect(x: -1000, y: 0, width: 100, height: 40))
+    var volumeObservation: NSKeyValueObservation?
+    private var hideLevel: Task<Void, Never>?
+    func observeVolume() {
+      volumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) {
+        [weak self] _, change in
+        guard let value = change.newValue else { return }
+        Task { @MainActor in
+          guard let self, self.fullscreen, self.panAxis == nil,
+            UIApplication.shared.applicationState == .active else { return }
+          self.showLevel("音量", value: value)
+          self.dismissLevelSoon()
+        }
+      }
+    }
+    private func showLevel(_ name: String, value: Float) {
+      hideLevel?.cancel()
+      seekPreview.text = "  \(name) \(Int((value * 100).rounded()))%  "
+      seekPreview.isHidden = false
+    }
+    private func dismissLevelSoon() {
+      hideLevel?.cancel()
+      hideLevel = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        self?.seekPreview.isHidden = true
+      }
+    }
     private var adjustment: String?
     private var initialLevel: Float = 0
     @objc func singleTap() { onSingleTap?() }
@@ -218,6 +248,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
         && store.playback.player.currentItem?.status == .readyToPlay
     }
     func cancelPan(notify: Bool = true) {
+      hideLevel?.cancel()
       if notify && seekItem != nil { onSeekPreview?(nil) }
       panAxis = nil
       adjustment = nil
@@ -228,6 +259,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
       guard let view = gesture.view else { cancelPan(); return }
       switch gesture.state {
       case .began:
+        hideLevel?.cancel()
         store.playback.endTemporarySpeed()
         let velocity = gesture.velocity(in: view)
         panAxis = abs(velocity.x) > abs(velocity.y) ? .horizontal : .vertical
@@ -243,7 +275,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
           adjustment = fraction < 0.35 ? "亮度" : fraction > 0.65 ? "音量" : nil
           if let adjustment {
             initialLevel = adjustment == "亮度" ? Float(view.window?.screen.brightness ?? 0.5) : AVAudioSession.sharedInstance().outputVolume
-            seekPreview.isHidden = false
+            showLevel(adjustment, value: initialLevel)
           }
         }
       case .changed:
@@ -254,7 +286,7 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
             slider.setValue(level, animated: false)
             slider.sendActions(for: .valueChanged)
           }
-          seekPreview.text = "  \(adjustment) \(Int(level * 100))%  "
+          showLevel(adjustment, value: level)
           return
         }
         guard panAxis == .horizontal else { return }
@@ -263,6 +295,12 @@ struct MobileNativePlayer: UIViewControllerRepresentable {
         seekTarget = max(0, min(seekDuration, seekStart + delta))
         updateSeekPreview()
       case .ended:
+        if adjustment != nil {
+          adjustment = nil
+          panAxis = nil
+          dismissLevelSoon()
+          return
+        }
         defer { cancelPan() }
         guard UIApplication.shared.applicationState == .active else { return }
         if panAxis == .horizontal {

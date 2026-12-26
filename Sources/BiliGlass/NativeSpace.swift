@@ -5,6 +5,56 @@ struct NativePerson: Identifiable {
   let name: String
   let face: String
   let bio: String
+  static func parse(_ row: [String: Any]) -> Self? {
+    guard let id = row["mid"] as? Int ?? Int(row["mid"] as? String ?? ""), id > 0 else { return nil }
+    return Self(id: id, name: row["uname"] as? String ?? row["name"] as? String ?? "用户",
+      face: row["face"] as? String ?? "", bio: row["sign"] as? String ?? "")
+  }
+}
+
+@MainActor @Observable final class RelationList {
+  private(set) var people: [NativePerson] = []
+  private(set) var loading = false
+  private(set) var hasMore = true
+  private(set) var error: String?
+  private var page = 0
+
+  func load(api: API, mid: Int, followers: Bool, refresh: Bool = false) async {
+    guard !loading, refresh || hasMore else { return }
+    loading = true
+    error = nil
+    defer { loading = false }
+    let next = refresh ? 1 : page + 1
+    do {
+      let data = try await api.request(
+        followers ? "/x/relation/followers" : "/x/relation/followings",
+        ["vmid": String(mid), "pn": String(next), "ps": "30", "order": "desc"])
+      try Task.checkCancellation()
+      let raw = data["list"] as? [[String: Any]] ?? []
+      var ids = Set(refresh ? [] : people.map(\.id))
+      let additions = raw.compactMap(NativePerson.parse).filter { ids.insert($0.id).inserted }
+      people = refresh ? additions : people + additions
+      page = next
+      let total = data["total"] as? Int ?? Int.max
+      hasMore = !additions.isEmpty && raw.count >= 30 && next * 30 < total
+    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+  }
+}
+struct DynamicAuthor: Identifiable {
+  var id: Int { person.id }
+  let person: NativePerson
+  var hasUpdate: Bool
+
+  static func parse(_ data: [String: Any]) -> [Self] {
+    var seen = Set<Int>()
+    let page = data["up_list"] as? [String: Any]
+    let rows = page?["items"] as? [[String: Any]] ?? data["up_list"] as? [[String: Any]] ?? []
+    return rows.compactMap { row in
+      guard let person = NativePerson.parse(row), seen.insert(person.id).inserted else { return nil }
+      let flag = row["has_update"]
+      return Self(person: person, hasUpdate: flag as? Bool == true || flag as? Int == 1)
+    }
+  }
 }
 struct SpaceSheet: Identifiable {
   enum Kind { case following, followers, dynamic, collections, account }
@@ -268,17 +318,13 @@ struct NativeRelationsPage: View {
   @Bindable var store: Store
   let mid: Int
   let followers: Bool
-  @State private var people: [NativePerson] = []
-  @State private var page = 0
-  @State private var loading = false
-  @State private var hasMore = true
-  @State private var error: String?
+  @State private var relations = RelationList()
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
         Text(followers ? "粉丝" : "关注").font(.title2.bold()).padding(12)
-        if let error { ErrorBanner(text: error) { Task { await load() } } }
-        ForEach(people) { person in
+        if let error = relations.error { ErrorBanner(text: error) { Task { await load() } } }
+        ForEach(relations.people) { person in
           Button {
             store.showProfile(person.id)
           } label: {
@@ -295,36 +341,16 @@ struct NativeRelationsPage: View {
             }.padding(18).floatingGlass(AppLayout.panelRadius).contentShape(Rectangle())
           }.buttonStyle(.pointerPlain)
         }
-        if loading {
+        if relations.loading {
           ProgressView().frame(maxWidth: .infinity)
-        } else if hasMore {
+        } else if relations.hasMore && relations.error == nil {
           Button("加载更多") { Task { await load() } }.buttonStyle(.appGlassButton).frame(maxWidth: .infinity)
         }
       }.padding(AppLayout.pageInset)
-    }.task { await load() }
+    }.task { if relations.people.isEmpty { await load() } }
   }
   private func load() async {
-    guard !loading else { return }
-    loading = true
-    error = nil
-    defer { loading = false }
-    do {
-      let data = try await store.api.request(
-        followers ? "/x/relation/followers" : "/x/relation/followings",
-        ["vmid": String(mid), "pn": String(page + 1), "ps": "30", "order": "desc"])
-      try Task.checkCancellation()
-      let raw = data["list"] as? [[String: Any]] ?? []
-      let new = raw.compactMap { row -> NativePerson? in
-        guard let id = row["mid"] as? Int else { return nil }
-        return NativePerson(
-          id: id, name: row["uname"] as? String ?? "用户", face: row["face"] as? String ?? "",
-          bio: row["sign"] as? String ?? "")
-      }
-      var ids = Set(people.map(\.id))
-      people += new.filter { ids.insert($0.id).inserted }
-      page += 1
-      hasMore = raw.count >= 30
-    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    await relations.load(api: store.api, mid: mid, followers: followers)
   }
 }
 

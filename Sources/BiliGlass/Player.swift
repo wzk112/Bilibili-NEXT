@@ -100,19 +100,20 @@ struct PlaybackResume {
     #endif
   }
   func seek(to seconds: Double) {
-    guard seconds.isFinite, seconds >= 0 else { return }
+    guard seconds.isFinite, seconds >= 0, durationSeconds > 0, let item = player.currentItem else { return }
     let target = min(seconds, max(0, durationSeconds))
     let request = UUID()
     seekRequest = request
     seekTargetSeconds = target
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
       Task { @MainActor in
-        guard let self, self.seekRequest == request else { return }
+        guard let self, self.seekRequest == request, self.player.currentItem === item else { return }
         if finished {
           let landed = self.player.currentTime().seconds
           if landed.isFinite {
             self.lastControlTime = landed
             self.positionSeconds = max(0, landed)
+            if !self.wantsPlayback { self.saveCurrentProgress() }
           }
         }
         self.seekRequest = nil
@@ -237,14 +238,19 @@ struct PlaybackResume {
     }
     timeObserver = player.addPeriodicTimeObserver(
       forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
-    ) { [weak self] time in
+    ) { [weak self] _ in
       MainActor.assumeIsolated {
-        guard let self, self.pendingResume == nil, time.seconds.isFinite else { return }
+        // A queued periodic callback can predate the latest completed seek.
+        // Read the current item on delivery so neither UI nor history rolls back.
+        guard let self, self.pendingResume == nil, self.seekRequest == nil,
+          let item = self.player.currentItem else { return }
+        let time = item.currentTime()
+        guard time.seconds.isFinite else { return }
         if abs(time.seconds - self.lastControlTime) >= 0.01 {
           self.lastControlTime = time.seconds
           self.positionSeconds = max(0, time.seconds)
         }
-        let duration = self.player.currentItem?.duration.seconds ?? 0
+        let duration = item.duration.seconds
         if duration.isFinite, duration > 0, duration != self.durationSeconds { self.durationSeconds = duration }
         if let d = self.detail, abs(time.seconds - self.lastSavedTime) >= 5 {
           self.lastSavedTime = time.seconds
@@ -635,6 +641,8 @@ struct PlaybackResume {
                 toleranceAfter: CMTime(seconds: 0.2, preferredTimescale: 600))
             }
             guard self.generation == token, self.player.currentItem === item else { return }
+            let landed = item.currentTime().seconds
+            if landed.isFinite { self.positionSeconds = max(0, landed) }
             self.startupSeekPending = false
             self.watchdog?.cancel()
             let duration = item.duration.seconds

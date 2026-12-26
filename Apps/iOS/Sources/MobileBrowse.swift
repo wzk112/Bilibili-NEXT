@@ -2,6 +2,11 @@ import ImageIO
 import SwiftUI
 
 let biliPink = Color(red: 0.86, green: 0.24, blue: 0.43)
+struct MobileGlassPreference: DynamicProperty {
+  @AppStorage("glassStyle") private var style = "regular"
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  var surface: AppGlass { style == "clear" && !reduceTransparency ? .clear : .regular }
+}
 extension View {
   func appGlass(_ radius: CGFloat = AppMetrics.panelRadius) -> some View {
     padding(12).background(.regularMaterial, in: .rect(cornerRadius: radius))
@@ -11,59 +16,71 @@ struct Thumbnail: View {
   let url: String
   var mode: ContentMode = .fill
   var placeholder = "play.rectangle"
-  @State private var image: CGImage?
+  @State private var loaded: (url: String, pixels: Int, image: CGImage)?
+  @Environment(\.displayScale) private var scale
   var body: some View {
     GeometryReader { geometry in
+      let pixels = ThumbnailCache.displayPixels(geometry.size, scale: scale)
       Group {
-        if let image {
-          Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: mode)
+        if let loaded, loaded.url == url {
+          Image(decorative: loaded.image, scale: 1).resizable().aspectRatio(contentMode: mode)
         } else {
           Rectangle().fill(.quaternary).overlay {
             Image(systemName: placeholder).foregroundStyle(.secondary)
           }
         }
-      }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
-    }.task(id: url) {
-      image = nil
-      guard let target = BiliImageURL.parse(url),
-        let result = try? await ThumbnailCache.shared.thumbnail(target), !Task.isCancelled
-      else { return }
-      image = result
-    }
+      }.frame(width: geometry.size.width, height: geometry.size.height).clipped().contentShape(.rect)
+        .task(id: "\(url)|\(pixels)") {
+          guard pixels > 0 else { return }
+          if let loaded, loaded.url == url, loaded.pixels >= pixels { return }
+          guard let target = BiliImageURL.parse(url),
+            let result = try? await ThumbnailCache.shared.thumbnail(target, maxPixelSize: pixels),
+            !Task.isCancelled else { return }
+          loaded = (url, pixels, result)
+        }
+    }.onDisappear { loaded = nil }
   }
 }
 struct MobileVideoCard: View {
   let video: Video
-  @ScaledMetric(relativeTo: .subheadline) private var titleHeight = 38
+  var hasActions = false
+  @Environment(\.dynamicTypeSize) private var textSize
+  private var tablet: Bool { UIDevice.current.userInterfaceIdiom == .pad }
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Thumbnail(url: video.cover).aspectRatio(16 / 9, contentMode: .fit).clipShape(
-        .rect(cornerRadius: AppMetrics.mediaRadius)
-      )
-      .overlay(alignment: .bottom) {
-        HStack {
-          Label(compactCount(video.views), systemImage: "play.fill")
-            .accessibilityLabel("\(compactCount(video.views)) 次播放")
-          Spacer(minLength: 4)
-          Text(clock(Double(video.duration))).monospacedDigit()
-        }.font(.caption2).foregroundStyle(.white).padding(7)
-          .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
-          .clipShape(.rect(cornerRadius: AppMetrics.mediaRadius))
-      }
-      Text(video.title).font(.subheadline.weight(.medium)).lineLimit(2).frame(
-        maxWidth: .infinity, minHeight: titleHeight, alignment: .topLeading)
-      Text(video.author).lineLimit(1).font(.caption).foregroundStyle(.secondary)
-      if let date = video.publishedAt {
-        Text(date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)))
-          .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-          .accessibilityLabel("投稿日期：" + date.formatted(.dateTime.year().month().day()))
-      }
-    }.padding(UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
+    VStack(alignment: .leading, spacing: 0) {
+      Thumbnail(url: video.cover).aspectRatio(16 / 9, contentMode: .fit)
+        .overlay(alignment: .bottom) {
+          HStack(spacing: 4) {
+            Label(compactCount(video.views), systemImage: "play.fill")
+              .accessibilityLabel("\(compactCount(video.views)) 次播放")
+            Spacer(minLength: 2)
+            Text(clock(Double(video.duration))).monospacedDigit()
+          }.font(.caption2.weight(.medium)).lineLimit(1).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.bottom, 7).padding(.top, 16)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.76)], startPoint: .top, endPoint: .bottom))
+        }.clipShape(.rect(cornerRadius: AppMetrics.mediaRadius))
+      Text(video.title).font(.subheadline.weight(.medium))
+        .lineLimit(textSize.isAccessibilitySize ? 4 : 2, reservesSpace: true)
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.top, 8)
+      let layout = textSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 5))
+      layout {
+        Text(video.author).lineLimit(1)
+        if let date = video.publishedAt {
+          Text(date, format: .dateTime.year(.twoDigits).month(.twoDigits).day(.twoDigits))
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("投稿日期 " + date.formatted(.dateTime.year().month().day()))
+        }
+      }.font(.caption).foregroundStyle(.secondary)
+        .padding(.trailing, hasActions ? 32 : 0)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    }.padding(tablet ? 8 : 0)
       .background {
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if tablet {
           RoundedRectangle(cornerRadius: AppMetrics.panelRadius).fill(.regularMaterial)
         }
-      }.contentShape(Rectangle())
+      }.contentShape(.rect)
   }
 }
 func clock(_ raw: Double) -> String {
@@ -134,37 +151,46 @@ struct MobileVideoGrid: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @AppStorage("mobileHomeColumns") private var homeColumns = 0
   private var columns: [GridItem] {
-    let spacing: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 18 : 14
+    let spacing: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 16 : 12
     if textSize.isAccessibilitySize || homeColumns == 1 { return [GridItem(.flexible(), spacing: spacing)] }
     if homeColumns == 2 { return Array(repeating: GridItem(.flexible(), spacing: spacing), count: 2) }
-    return [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 160, maximum: 400), spacing: spacing)]
+    return [GridItem(.adaptive(minimum: sizeClass == .regular ? 240 : 154, maximum: 400), spacing: spacing)]
   }
   var body: some View {
-    LazyVGrid(
-      columns: columns, alignment: .leading, spacing: 20
-    ) {
+    LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
       ForEach(videos) { video in
-        Button {
-          store.open(video.bvid)
-        } label: {
-          MobileVideoCard(video: video)
-        }.buttonStyle(InterfacePressStyle())
-          .accessibilityIdentifier("video-card-" + video.bvid)
-          .contextMenu {
-            if let onRecommendationFeedback {
-              Button("不感兴趣", systemImage: "hand.thumbsdown") { onRecommendationFeedback(video, 1) }
-              Button("不想看此 UP 主", systemImage: "person.slash") { onRecommendationFeedback(video, 4) }
-            }
-            Button("播放", systemImage: "play") { store.open(video.bvid) }
-            Button("复制链接", systemImage: "link") {
-              UIPasteboard.general.string = "https://www.bilibili.com/video/" + video.bvid
-            }
-            Button("稍后再看", systemImage: "text.badge.plus") {
-              Task { await addLater(video, store: store) }
-            }
-            Link("在官网打开", destination: URL(string: "https://www.bilibili.com/video/" + video.bvid)!)
-          }
+        ZStack(alignment: .bottomTrailing) {
+          Button { store.open(video.bvid) } label: {
+            MobileVideoCard(video: video, hasActions: true)
+          }.buttonStyle(InterfacePressStyle())
+            .accessibilityIdentifier("video-card-" + video.bvid)
+            .contextMenu { actions(video) }
+          Menu { actions(video) } label: {
+            Image(systemName: "ellipsis").font(.body.weight(.semibold))
+              .foregroundStyle(.secondary).frame(width: 44, height: 44)
+              .contentShape(.rect)
+          }.buttonStyle(.plain)
+            .offset(y: UIDevice.current.userInterfaceIdiom == .pad ? 0 : 6)
+            .accessibilityLabel("更多操作，\(video.title)")
+            .accessibilityIdentifier("video-menu-" + video.bvid)
+        }
       }
+    }
+  }
+  @ViewBuilder private func actions(_ video: Video) -> some View {
+    Button("播放", systemImage: "play") { store.open(video.bvid) }
+    Button("稍后再看", systemImage: "text.badge.plus") {
+      Task { await addLater(video, store: store) }
+    }
+    if let url = URL(string: "https://www.bilibili.com/video/" + video.bvid) {
+      ShareLink(item: url, subject: Text(video.title)) { Label("分享", systemImage: "square.and.arrow.up") }
+      Button("复制链接", systemImage: "link") { UIPasteboard.general.string = url.absoluteString }
+      Link("在官网打开", destination: url)
+    }
+    if let onRecommendationFeedback {
+      Divider()
+      Button("不感兴趣", systemImage: "hand.thumbsdown") { onRecommendationFeedback(video, 1) }
+      Button("不想看此 UP 主", systemImage: "person.slash") { onRecommendationFeedback(video, 4) }
     }
   }
 }
@@ -370,7 +396,7 @@ private struct BrowseNavigationTitle: ViewModifier {
 struct MobileRoot: View {
   @Bindable var store: Store
   @State private var windowSize = CGSize.zero
-  @State private var selectedTab = BrowsePreferences().resolvedStart.phoneTab
+  @State private var selectedTab = BrowsePreferences().phoneStartTab
   @State private var initialLibraryPage: StartPage? = BrowsePreferences().resolvedStart.isLibrary ? BrowsePreferences().resolvedStart : nil
   private var navigation = NavigationCustomization()
   @AppStorage("appearance") private var appearance = "system"
@@ -392,7 +418,7 @@ struct MobileRoot: View {
       .environment(\.columnNavigation, columns)
       .onChange(of: columns) { _, value in
         if !value {
-          selectedTab = store.browseDestination.phoneTab
+          selectedTab = navigation.preferences.phoneTab(for: store.browseDestination)
           initialLibraryPage = store.browseDestination.isLibrary ? store.browseDestination : nil
         }
       }
@@ -430,20 +456,25 @@ struct MobileRoot: View {
               if navigation.preferences.visible.contains(where: \.isHome) { MobileHome(store: store) }
               else { CatalogHub(store: store) }
             case 1: MobileDynamics(store: store)
-            case 2: MobileInbox(store: store)
+            case 2: MobileInbox(store: store).toolbarBackground(.visible, for: .tabBar)
             case 3:
               MobileLibrary(store: store)
+                .toolbarBackground(.visible, for: .tabBar)
                 .navigationDestination(item: $initialLibraryPage) { MobileLibraryDestination(store: store, page: $0) }
             default:
-              if navigation.preferences.allows(.profile) { MobileAccount(store: store) }
-              else { MobileSettings(store: store) }
+              if !navigation.preferences.allows(.profile) { MobileSettings(store: store) }
+              else if navigation.preferences.usesLibraryTab { MobileAccount(store: store) }
+              else {
+                MobileAccount(store: store)
+                  .navigationDestination(item: $initialLibraryPage) { MobileLibraryDestination(store: store, page: $0) }
+              }
             }
           }
         }.badge(tab == 2 ? store.messageUnread.counts.total : 0)
       }
     }
     .onChange(of: navigation.preferences) {
-      if !navigation.preferences.phoneTabs.contains(selectedTab) { selectedTab = navigation.preferences.resolvedStart.phoneTab }
+      if !navigation.preferences.phoneTabs.contains(selectedTab) { selectedTab = navigation.preferences.phoneStartTab }
       if let page = initialLibraryPage, !navigation.preferences.allows(page) { initialLibraryPage = nil }
       store.isRecommendedVisible = selectedTab == 0 && store.phoneHomeTab == 0
     }
@@ -506,6 +537,7 @@ private struct MobileRootPresentation: ViewModifier {
 }
 struct MobileHome: View {
   @Bindable var store: Store
+  private var glass = MobileGlassPreference()
   @State private var selectedCatalog: CatalogKind?
   var destination: Int? = nil
   @State private var tab: Int
@@ -523,51 +555,55 @@ struct MobileHome: View {
     let feed = store.homeFeeds.model(for: "\(tab):\(tab == 2 ? region : 0):\(store.account?.mid ?? 0)")
     VStack(spacing: 0) {
       if destination != nil {
-        HStack {
-          Text(title).font(.largeTitle.bold())
+        HStack(spacing: 8) {
+          Text(title).font(.title.bold())
             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("tablet-page-heading")
           Spacer()
-          Button {
-            Task { await feed.load(reset: true) { try await homeVideos(page: $0, tab: tab, region: region) } }
-          } label: {
-            Image(systemName: "arrow.clockwise").frame(width: 20, height: 30).contentShape(.rect)
-          }.buttonStyle(.appGlassButton).disabled(feed.loading)
-            .accessibilityLabel("刷新列表").accessibilityIdentifier("tablet-refresh-list")
-        }.padding(.horizontal, 20).padding(.vertical, 16)
-      }
-      if destination == nil {
-        VStack(spacing: 8) {
-          HStack(spacing: 8) {
+          layoutMenu
+          refreshButton(feed, tab: tab, region: region)
+        }.padding(.horizontal, 16).padding(.top, 12)
+      } else {
+        VStack(spacing: 4) {
+          HStack(spacing: 4) {
+            if navigation.preferences.allows(.profile) {
+              NavigationLink {
+                MobileAccount(store: store)
+              } label: {
+                MobileAvatar(url: store.account?.face ?? "").frame(width: 34, height: 34)
+                  .frame(width: 44, height: 44).contentShape(.rect)
+              }.buttonStyle(.plain).accessibilityLabel("个人中心").accessibilityIdentifier("home-account")
+            }
             NavigationLink {
               MobileSearch(store: store)
             } label: {
               Label("搜索视频、用户或 BV 号", systemImage: "magnifyingglass")
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 14)
-                .background(.quaternary, in: .capsule)
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .padding(.horizontal, 14).appGlassEffect(glass.surface, in: .capsule)
+                .frame(minHeight: 44).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityLabel("搜索").accessibilityIdentifier("home-search")
-            if CatalogKind.allCases.contains(where: { navigation.preferences.allows($0.page) }) {
-              Menu {
-                ForEach(CatalogKind.allCases.filter { navigation.preferences.allows($0.page) }) { kind in
-                  Button(kind.rawValue, systemImage: kind.symbol) { selectedCatalog = kind }
-                }
-              } label: { Image(systemName: "play.tv").frame(width: 44, height: 44) }
-                .accessibilityLabel("直播、追番与影视")
+            if store.isPlaybackOpen && !store.showPlayer {
+              Button { store.showPlayer = true } label: {
+                Image(systemName: "play.rectangle.fill").frame(width: 44, height: 44)
+              }.accessibilityLabel("返回正在播放").accessibilityIdentifier("home-resume-player")
+            } else if navigation.preferences.allows(.history) {
+              NavigationLink {
+                MobileHistory(store: store)
+              } label: {
+                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
+              }.accessibilityLabel("观看记录").accessibilityIdentifier("home-history")
             }
+            refreshButton(feed, tab: tab, region: region)
+          }.buttonStyle(.plain)
+          HStack(spacing: 4) {
+            channels
+            layoutMenu
           }
-          Picker("浏览", selection: $tab) {
-            ForEach(navigation.preferences.visible.filter(\.isHome)) { page in
-              Text(page.title).tag(page == .recommend ? 0 : page == .popular ? 1 : 2)
-            }
-          }.pickerStyle(.segmented)
-          if store.isPlaybackOpen && !store.showPlayer {
-            Button { store.showPlayer = true } label: {
-              Label("返回正在播放", systemImage: "play.rectangle")
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityIdentifier("home-resume-player")
+        }.frame(maxWidth: 740).padding(.horizontal, 12).padding(.top, 4).frame(maxWidth: .infinity)
+          .background {
+            LinearGradient(colors: [biliPink.opacity(0.09), .clear], startPoint: .top, endPoint: .bottom)
+              .ignoresSafeArea(edges: .top)
           }
-        }.frame(maxWidth: 740)
-          .padding(.horizontal).padding(.bottom, 10).frame(maxWidth: .infinity)
       }
       if tab == 2 {
         Picker("分区", selection: $store.homeRegion) { ForEach(VideoRegion.all) { Text($0.title).tag($0.id) } }
@@ -585,7 +621,7 @@ struct MobileHome: View {
         .interfaceAnimation(tab).interfaceAnimation(region)
     }.navigationTitle(destination == nil ? "Bilibili NEXT" : title)
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(destination == nil ? .automatic : .hidden, for: .navigationBar)
+    .toolbar(.hidden, for: .navigationBar)
     .onChange(of: store.account?.mid) { _, _ in store.homeFeeds = MobileHomeFeeds() }
     .onChange(of: navigation.preferences) { normalizeTab() }
     .onChange(of: self.tab) { old, value in
@@ -598,6 +634,53 @@ struct MobileHome: View {
     .navigationDestination(item: $selectedCatalog) { kind in
       CatalogHub(store: store, initialKind: kind) { store.open($0) }
     }
+  }
+  @AppStorage("mobileHomeColumns") private var homeColumns = 0
+  private var layoutMenu: some View {
+    Menu {
+      Picker("视频列表布局", selection: $homeColumns) {
+        Label("自动", systemImage: "rectangle.grid.2x2").tag(0)
+        Label("单列", systemImage: "rectangle.grid.1x2").tag(1)
+        Label("双列", systemImage: "square.grid.2x2").tag(2)
+      }
+    } label: {
+      Image(systemName: homeColumns == 1 ? "rectangle.grid.1x2" : "square.grid.2x2")
+        .frame(width: 44, height: 44).contentShape(.rect)
+    }.buttonStyle(.plain).accessibilityLabel("视频列表布局")
+      .accessibilityIdentifier("home-layout")
+  }
+  private func refreshButton(_ feed: VideoListModel, tab: Int, region: Int) -> some View {
+    Button {
+      Task { await feed.load(reset: true) { try await homeVideos(page: $0, tab: tab, region: region) } }
+    } label: {
+      Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(.rect)
+    }.buttonStyle(.plain).disabled(feed.loading).accessibilityLabel("刷新列表")
+      .accessibilityIdentifier(destination == nil ? "home-refresh-list" : "tablet-refresh-list")
+  }
+  private var channels: some View {
+    let pages = navigation.preferences.visible.filter { $0.phoneTab == 0 }
+    return ScrollView(.horizontal) {
+      HStack(spacing: 6) {
+        ForEach(pages) { page in
+          let index = page == .recommend ? 0 : page == .popular ? 1 : 2
+          let current = page.isHome && tab == index
+          Button {
+            if page.isHome { tab = index }
+            else { selectedCatalog = CatalogKind.allCases.first { $0.page == page } }
+          } label: {
+            Text(page.title).font(.body.weight(current ? .bold : .medium))
+              .foregroundStyle(current ? biliPink : Color.primary).lineLimit(1)
+              .frame(minWidth: 44, minHeight: 44)
+              .overlay(alignment: .bottom) {
+                if current { Capsule().fill(biliPink).frame(width: 22, height: 3) }
+              }.contentShape(.rect)
+          }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
+          .id(page)
+        }
+      }
+    }.scrollIndicators(.hidden)
+      .defaultScrollAnchor(.center, for: .alignment)
+      .accessibilityIdentifier("home-channels")
   }
   private func normalizeTab() {
     guard destination == nil else { return }

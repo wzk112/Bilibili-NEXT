@@ -28,8 +28,16 @@ import Testing
     #expect(!playback.bufferedRanges.isEmpty)
     playback.pausePlayback()
     #expect(playback.player.rate == 0)
+    var saved: [Double] = []
+    playback.onProgress = { _, _, seconds, final in if final { saved.append(seconds) } }
     playback.seek(to: 0.2)
-    try await Task.sleep(for: .milliseconds(100))
+    playback.seek(to: 0.75)
+    playback.seek(to: 0.45)
+    #expect(playback.seekTargetSeconds == 0.45)
+    for _ in 0..<100 where playback.seekTargetSeconds != nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(playback.seekTargetSeconds == nil)
+    #expect(abs(playback.positionSeconds - 0.45) < 0.1)
+    #expect(saved.count == 1 && abs((saved.first ?? 0) - 0.45) < 0.1)
     #expect(playback.player.rate == 0)
     playback.continuePlayback()
     #expect(playback.player.rate > 0)

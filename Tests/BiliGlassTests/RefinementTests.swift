@@ -68,6 +68,105 @@ private final class PendingProtocol: URLProtocol, @unchecked Sendable {
     var single = legacy; single.positions = ["22": 20]
     #expect(AccountHistoryEntry.merged(remote: [], local: [single], accountID: "123").first?.cid == 22)
   }
+  @Test func historySelectionUsesDisplayedEpisodeInsteadOfStaleDevicePosition() {
+    let account = AccountHistoryEntry(video: historyVideo(), cid: 12, progress: 48,
+      viewedAt: .now, part: "P2")
+    #expect(account.position(for: 12, localPosition: 7) == 48)
+    #expect(account.position(for: 11, localPosition: 7) == 0)
+    let completed = AccountHistoryEntry(video: historyVideo(), cid: 12, progress: -1,
+      viewedAt: .now, part: "P2")
+    #expect(completed.position(for: 12, localPosition: 7) == 0)
+    let legacy = AccountHistoryEntry(video: historyVideo(), cid: 0, progress: 0,
+      viewedAt: .now, part: "", isLocal: true)
+    #expect(legacy.position(for: 11, localPosition: 7) == 7)
+  }
+  @Test @MainActor func historyRevalidatesOnReturnAndAvoidsDuplicateRequests() async throws {
+    let api = api(), history = AccountHistory()
+    let first = Task { await history.loadIfNeeded(api: api) }
+    let request = try await nextRequest()
+    await history.loadIfNeeded(api: api)
+    request.finish(#"{"code":0,"data":{"list":[]}}"#)
+    await first.value
+    await history.loadIfNeeded(api: api)
+    #expect(PendingProtocol.pending.isEmpty)
+    let refresh = Task { await history.loadIfNeeded(api: api, now: Date().addingTimeInterval(20)) }
+    let next = try await nextRequest()
+    next.finish(#"{"code":0,"data":{"list":[{"progress":48,"history":{"business":"archive","bvid":"BV16v411e7CW","cid":12}}]}}"#)
+    await refresh.value
+    #expect(history.items.first?.progress == 48)
+  }
+  @Test @MainActor func deletingHistoryUsesAccountArchiveAndOnlyRemovesAfterSuccess() async throws {
+    let api = api(), history = AccountHistory()
+    let first = Task { await history.loadIfNeeded(api: api) }
+    let request = try await nextRequest()
+    request.finish(#"{"code":0,"data":{"list":[{"is_fav":1,"history":{"business":"archive","bvid":"BV16v411e7CW","cid":12,"oid":345}},{"history":{"business":"archive","bvid":"BV1xx411c7mD","cid":8,"oid":678}}]}}"#)
+    await first.value
+    let local = HistoryEntry(video: historyVideo(), positions: ["12": 77], date: .now)
+    let merged = AccountHistoryEntry.merged(remote: history.items, local: [local], accountID: nil)
+    let row = try #require(merged.first)
+    #expect(row.isLocal && row.isFavorite && row.archiveID == 345)
+    let failed = Task { await history.remove(row, api: api) }
+    let deletion = try await nextRequest()
+    #expect(deletion.request.url?.path == "/x/v2/history/delete")
+    #expect(requestBody(deletion.request) == "csrf=fixture&kid=archive_345")
+    #expect(history.items.count == 2)
+    deletion.finish(#"{"code":-500,"message":"fixture failure"}"#)
+    await failed.value
+    #expect(history.items.count == 2 && history.deletionError != nil)
+    let confirmed = Task { await history.remove(row, api: api) }
+    let retry = try await nextRequest()
+    retry.finish()
+    await confirmed.value
+    #expect(history.items.map(\.archiveID) == [678])
+    #expect(history.deletionError == nil && !history.deleting)
+    let remaining = try #require(history.items.first)
+    api.authenticationGeneration = UUID()
+    await history.remove(remaining, api: api)
+    #expect(PendingProtocol.pending.isEmpty && history.items.count == 1)
+  }
+  @Test @MainActor func returningToHistoryPreservesLoadedTailAndPaginationCursor() async throws {
+    let api = api(), history = AccountHistory()
+    for (i, bvid) in ["BV16v411e7CW", "BV1xx411c7mD", "BV16v411e7CW"].enumerated() {
+      let task = Task {
+        if i == 2 { await history.loadIfNeeded(api: api, now: .now.addingTimeInterval(30)) }
+        else { await history.load(api: api) }
+      }
+      let request = try await nextRequest()
+      request.finish(#"{"code":0,"data":{"cursor":{"max":\#(10+i)},"list":[{"progress":\#(i),"history":{"business":"archive","bvid":"\#(bvid)","cid":1}}]}}"#)
+      await task.value
+    }
+    #expect(history.items.map(\.progress) == [2, 1])
+    let more = Task { await history.load(api: api) }
+    let request = try await nextRequest()
+    #expect(request.request.url?.query?.contains("max=11") == true)
+    request.finish(#"{"code":0,"data":{"list":[]}}"#)
+    await more.value
+    #expect(!history.hasMore)
+  }
+  @Test @MainActor func relationsRespectServerCountDeduplicateAndRetryAfterFailure() async throws {
+    let api = api(), list = RelationList()
+    let first = Task { await list.load(api: api, mid: 77, followers: false) }
+    let request = try await nextRequest()
+    #expect(request.request.url?.path == "/x/relation/followings")
+    #expect(request.request.url?.query?.contains("vmid=77") == true)
+    request.finish(#"{"code":-500,"message":"fixture"}"#)
+    await first.value
+    #expect(list.error != nil && list.hasMore)
+    let retry = Task { await list.load(api: api, mid: 77, followers: false) }
+    let next = try await nextRequest()
+    #expect(next.request.url?.query?.contains("pn=1") == true)
+    next.finish(#"{"code":0,"data":{"total":2,"list":[{"mid":11,"uname":"A"},{"mid":"11"},{"mid":"22","uname":"B"}]}}"#)
+    await retry.value
+    #expect(list.people.map(\.id) == [11, 22])
+    #expect(!list.hasMore && list.error == nil)
+  }
+  @Test func dynamicAuthorsOnlyMarkUpdatesReportedByServer() {
+    let rows: [[String: Any]] = [["mid": 3, "uname": "A", "has_update": true],
+      ["mid": 3], ["mid": "2", "name": "B"], ["mid": 4, "has_update": 0], ["mid": 0]]
+    let authors = DynamicAuthor.parse(["up_list": rows])
+    #expect(authors.map(\.id) == [3, 2, 4])
+    #expect(authors.map(\.hasUpdate) == [true, false, false])
+  }
   private func requestBody(_ request: URLRequest) -> String {
     if let data = request.httpBody { return String(decoding: data, as: UTF8.self) }
     guard let stream = request.httpBodyStream else { return "" }

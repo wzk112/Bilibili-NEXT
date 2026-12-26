@@ -27,6 +27,28 @@ import SwiftUI
     try await Task.sleep(for: .milliseconds(100))
     #expect(requests == 0 && model.activeID == nil && model.player.currentItem == nil)
   }
+  @Test func scrollingSkipsPassingCoversAndOnlyPreviewsTheLastHover() async throws {
+    var requests: [String] = []
+    let model = CoverPreview(delay: .zero, prepare: { video in
+      requests.append(video.bvid)
+      return CoverPreviewSource(url: fixture, cid: 1, stop: {})
+    })
+    defer { model.stop() }
+    model.setScrolling(true)
+    for i in 0..<100 { model.hover(video("v\(i)")) }
+    model.stop(videoID: "v98")
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(requests.isEmpty && model.hoveredID == nil)
+    model.setScrolling(false)
+    await waitFor { model.activeID == "v99" }
+    #expect(requests == ["v99"])
+    model.setScrolling(true)
+    #expect(model.player.currentItem == nil)
+    model.hover(video("leaving"))
+    model.stop(videoID: "leaving")
+    model.setScrolling(false)
+    #expect(model.hoveredID == nil)
+  }
 
   @Test func switchingAndLeavingReleaseSessionsWithoutAnOldCardStoppingTheNewOne() async throws {
     var stopped: [String] = []

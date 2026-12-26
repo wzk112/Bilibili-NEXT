@@ -14,6 +14,7 @@
     private static var coins = ProcessInfo.processInfo.arguments.contains("--qa-coins-full") ? 2 : 0
     private static var liked = false
     private static var favorited = false
+    private static var historyRemoved = false
     private static let downloadsDirectory = FileManager.default.temporaryDirectory
       .appendingPathComponent("BiliGlass-QA-Downloads-\(UUID().uuidString)", isDirectory: true)
     private static let downloadFileContents = Data("isolated download UI fixture".utf8)
@@ -94,6 +95,15 @@
     }
     @MainActor static func openVideo(_ visit: MobileVideoVisit, store: Store) {
       store.playback.stop()
+      if ProcessInfo.processInfo.arguments.contains("--qa-history-resume"), visit.cid == 101 {
+        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent("QA/gesture.mp4")
+        let video = Video(bvid: visit.bvid, title: "跨设备续播测试", cover: "", author: "测试", duration: 90, views: 0)
+        let position = Playback.restoredPosition(visit.initialPosition(for: 101, store: store), duration: video.duration)
+        store.playback.openLocal(file, video: video, cid: 101,
+          restoring: PlaybackResume(position: position, playing: false))
+        return
+      }
       let first = visit.bvid == "BV1xx411c7mD"
       store.playback.detail = Detail(
         video: Video(
@@ -202,6 +212,20 @@
         data = ["list": videos]
       } else if populated && path == "/x/web-interface/region/feed/rcmd" {
         data = ["archives": videos]
+      } else if path == "/x/v2/history/delete" && request.httpMethod == "POST" {
+        Self.historyRemoved = true
+      } else if path == "/x/web-interface/history/cursor",
+        ProcessInfo.processInfo.arguments.contains("--qa-history-removal") {
+        let entry: [String: Any] = ["title": "账号记录删除测试", "duration": 160, "progress": 60,
+          "is_fav": 1, "history": ["business": "archive", "bvid": "BV17v411e7CW", "cid": 102, "oid": 124]]
+        data = ["list": Self.historyRemoved ? [] : [entry]]
+      } else if path == "/x/web-interface/history/cursor",
+        ProcessInfo.processInfo.arguments.contains("--qa-history-resume") {
+        data = ["list": [["title": "跨设备续播测试", "duration": 90, "progress": 48,
+          "view_at": Int(Date().timeIntervalSince1970) + 60,
+          "is_fav": 1, "history": ["business": "archive", "bvid": "BV16v411e7CW", "cid": 101, "oid": 123]]]]
+      } else if path == "/x/relation/followings" || path == "/x/relation/followers" {
+        data = ["total": 1, "list": [["mid": 22, "uname": "关注列表测试用户", "sign": "测试简介"]]]
       } else if path == "/x/web-interface/card" {
         data = [
           "card": ["mid": 11, "name": "导航测试 UP 主", "sign": "这是用于界面检查的测试个人主页"], "archive_count": 1,
@@ -338,6 +362,12 @@
           ])
           data["messages"] = messages
         }
+      } else if path == "/x/polymer/web-dynamic/v1/portal" && populated {
+        data = ["up_list": ["items": [["mid": 22, "uname": "动态测试作者", "has_update": true]]]]
+      } else if path == "/x/polymer/web-dynamic/v1/feed/space" {
+        data = ["items": [["id_str": "123", "modules": [
+          "module_author": ["mid": 22, "name": "动态测试作者"],
+          "module_dynamic": ["desc": ["text": "该作者的新动态"]]]]], "has_more": false]
       } else if path == "/x/polymer/web-dynamic/v1/feed/all" {
         let videoFeed = query.contains { $0.name == "type" && $0.value == "video" }
         let rows: [[String: Any]] = populated && videoFeed ? videos.map { video in

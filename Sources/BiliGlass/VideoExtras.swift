@@ -404,7 +404,7 @@ struct RelatedVideos: View {
   }
 
   private func selection<Content: View>(_ video: Video, @ViewBuilder content: () -> Content) -> some View {
-    Button { store.open(video.bvid) } label: { content() }
+    Button { store.openRelated(video.bvid) } label: { content() }
       .buttonStyle(InterfacePressStyle())
       .contextMenu { VideoContextActions(store: store, video: video) }
   }
